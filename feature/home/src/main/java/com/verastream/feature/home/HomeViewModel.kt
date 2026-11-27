@@ -9,6 +9,7 @@ import com.verastream.data.source.SourceRepository
 import com.verastream.data.source.VodRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +37,8 @@ class HomeViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
+    private var feedJob: Job? = null
+
     init {
         viewModelScope.launch {
             sourceRepository.observeSources().collect { sources ->
@@ -46,10 +49,13 @@ class HomeViewModel @Inject constructor(
     }
 
     fun refresh() {
-        viewModelScope.launch {
+        feedJob?.cancel()
+        feedJob = viewModelScope.launch {
             _uiState.update { it.copy(loading = true, error = null) }
-            val feed = vodRepository.homeFeed()
-            _uiState.update { it.copy(loading = false, feed = feed) }
+            // 每个源返回就更新一次，快的源先显示海报，不必等慢源
+            vodRepository.homeFeedFlow().collect { feed ->
+                _uiState.update { it.copy(loading = false, feed = feed) }
+            }
         }
     }
 }

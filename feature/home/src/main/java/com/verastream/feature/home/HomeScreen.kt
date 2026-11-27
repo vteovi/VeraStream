@@ -1,18 +1,22 @@
 package com.verastream.feature.home
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Search
@@ -31,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -128,8 +133,7 @@ private fun EmptySources(onOpenSources: () -> Unit) {
 }
 
 @Composable
-private fun SourceSection(
-    feed: SourceFeed,
+private fun SourceSection(    feed: SourceFeed,
     onOpenDetail: (Long, String) -> Unit,
     onOpenBrowse: (Long, String) -> Unit,
     onRetry: () -> Unit,
@@ -164,7 +168,23 @@ private fun SourceSection(
         val error = feed.error
         when {
             error != null -> ErrorState(error, onRetry, Modifier.height(160.dp))
-            feed.items.isEmpty() -> EmptyState("该源暂时没有内容", Modifier.height(120.dp))
+            // 该源还在加载（渐进加载时的占位行），先显示骨架位而不是"没有内容"
+            feed.items.isEmpty() -> LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                userScrollEnabled = false,
+            ) {
+                items(PLACEHOLDER_COUNT) {
+                    Box(
+                        Modifier
+                            .width(112.dp)
+                            .aspectRatio(2f / 3f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                    )
+                }
+            }
+
             else -> LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -182,3 +202,6 @@ private fun SourceSection(
         Spacer(Modifier.height(4.dp))
     }
 }
+
+/** 某个源还在加载时展示的骨架海报数量。 */
+private const val PLACEHOLDER_COUNT = 6

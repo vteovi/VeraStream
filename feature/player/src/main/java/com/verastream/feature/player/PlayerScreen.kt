@@ -15,12 +15,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -34,11 +37,17 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Brightness6
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -55,6 +64,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,9 +75,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Player
@@ -79,6 +91,7 @@ import com.verastream.core.common.formatPlaybackPosition
 import com.verastream.core.ui.component.toDisplayText
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
@@ -102,7 +115,32 @@ fun PlayerScreen(
 
     var showEpisodes by remember { mutableStateOf(false) }
     var showSpeedMenu by remember { mutableStateOf(false) }
+    var showGestureHelp by remember { mutableStateOf(false) }
     var seekPreview by remember { mutableLongStateOf(-1L) }
+    // 手势反馈：亮度 / 音量百分比，双击时是否显示"暂停"图标
+    var brightnessHud by remember { mutableStateOf<Float?>(null) }
+    var volumeHud by remember { mutableStateOf<Float?>(null) }
+    var playPauseFlash by remember { mutableStateOf<Boolean?>(null) }
+
+    // 停止操作后自动收起提示
+    LaunchedEffect(brightnessHud) {
+        if (brightnessHud != null) {
+            delay(HUD_LINGER_MS)
+            brightnessHud = null
+        }
+    }
+    LaunchedEffect(volumeHud) {
+        if (volumeHud != null) {
+            delay(HUD_LINGER_MS)
+            volumeHud = null
+        }
+    }
+    LaunchedEffect(playPauseFlash) {
+        if (playPauseFlash != null) {
+            delay(FLASH_LINGER_MS)
+            playPauseFlash = null
+        }
+    }
 
     BackHandler { onBack() }
 
@@ -125,7 +163,11 @@ fun PlayerScreen(
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onTap = { onControlsChanged(!latestState.controlsVisible) },
-                            onDoubleTap = { onTogglePlay() },
+                            onDoubleTap = {
+                                // 当前在播 → 双击后是暂停，反之是播放
+                                playPauseFlash = latestState.playing
+                                onTogglePlay()
+                            },
                         )
                     }
                     .pointerInput(Unit) {
@@ -163,9 +205,9 @@ fun PlayerScreen(
                                         if (abs(accumulated) >= size.height / 24f) {
                                             val delta = -accumulated / size.height
                                             if (mode == DRAG_BRIGHTNESS) {
-                                                adjustBrightness(activity, delta)
+                                                brightnessHud = adjustBrightness(activity, delta)
                                             } else {
-                                                adjustVolume(context, delta)
+                                                volumeHud = adjustVolume(context, delta)
                                             }
                                             accumulated = 0f
                                         }
@@ -187,6 +229,77 @@ fun PlayerScreen(
                         )
                     },
             )
+        }
+
+        if (!state.locked && !state.inPip) {
+            // 进度手势提示：中间显示目标时间与调整量
+            if (seekPreview >= 0L) {
+                val duration = state.durationMs.coerceAtLeast(1L)
+                val deltaMs = seekPreview - state.positionMs
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .background(Color(0xCC000000), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (deltaMs >= 0) Icons.Filled.FastForward else Icons.Filled.FastRewind,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "${formatPlaybackPosition(seekPreview)} / ${formatPlaybackPosition(duration)}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                        )
+                    }
+                    Text(
+                        text = (if (deltaMs >= 0) "+" else "-") + formatPlaybackPosition(abs(deltaMs)),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.75f),
+                    )
+                }
+            }
+
+            // 左侧亮度、右侧音量
+            GestureLevelHud(
+                value = brightnessHud,
+                icon = Icons.Filled.Brightness6,
+                label = "亮度",
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 32.dp),
+            )
+            GestureLevelHud(
+                value = volumeHud,
+                icon = Icons.Filled.VolumeUp,
+                label = "音量",
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 32.dp),
+            )
+
+            // 双击暂停/播放的反馈
+            playPauseFlash?.let { willPause ->
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(88.dp)
+                        .background(Color(0x99000000), RoundedCornerShape(44.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (willPause) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(44.dp),
+                    )
+                }
+            }
         }
 
         AnimatedVisibility(
@@ -254,6 +367,9 @@ fun PlayerScreen(
                             },
                             modifier = Modifier.size(48.dp),
                         )
+                    }
+                    IconButton(onClick = { showGestureHelp = true }) {
+                        Icon(Icons.Outlined.HelpOutline, contentDescription = "手势说明", tint = Color.White)
                     }
                     IconButton(onClick = onToggleLock) {
                         Icon(Icons.Outlined.LockOpen, contentDescription = "锁定", tint = Color.White)
@@ -376,6 +492,25 @@ fun PlayerScreen(
         }
     }
 
+    if (showGestureHelp) {
+        AlertDialog(
+            onDismissRequest = { showGestureHelp = false },
+            title = { Text("手势说明") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GestureHelpLine("单击", "显示 / 隐藏控件")
+                    GestureHelpLine("双击", "暂停 / 播放")
+                    GestureHelpLine("左右滑动", "调节播放进度")
+                    GestureHelpLine("左侧上下滑动", "调节亮度")
+                    GestureHelpLine("右侧上下滑动", "调节音量")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showGestureHelp = false }) { Text("知道了") }
+            },
+        )
+    }
+
     if (showEpisodes) {
         ModalBottomSheet(onDismissRequest = { showEpisodes = false }) {
             Column(Modifier.padding(16.dp)) {
@@ -429,6 +564,12 @@ fun PlayerScreen(
 
 private const val SEEK_SPAN_MS = 90_000f
 
+/** 亮度/音量提示在停止操作后保留多久。 */
+private const val HUD_LINGER_MS = 700L
+
+/** 双击播放/暂停图标停留时长。 */
+private const val FLASH_LINGER_MS = 500L
+
 private const val DRAG_NONE = 0
 private const val DRAG_SEEK = 1
 private const val DRAG_BRIGHTNESS = 2
@@ -445,20 +586,82 @@ private fun Context.findActivity(): Activity? {
     return null
 }
 
-private fun adjustBrightness(activity: Activity?, delta: Float) {
-    val window = activity?.window ?: return
+private fun adjustBrightness(activity: Activity?, delta: Float): Float? {
+    val window = activity?.window ?: return null
     val attributes = window.attributes
     val current = if (attributes.screenBrightness < 0f) 0.5f else attributes.screenBrightness
-    attributes.screenBrightness = (current + delta).coerceIn(0.02f, 1f)
+    val target = (current + delta).coerceIn(0.02f, 1f)
+    attributes.screenBrightness = target
     window.attributes = attributes
+    return target
 }
 
-private fun adjustVolume(context: Context, delta: Float) {
-    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+private fun adjustVolume(context: Context, delta: Float): Float? {
+    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
     val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+    if (max <= 0) return null
     val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
     val target = (current + delta * max).roundToInt().coerceIn(0, max)
     if (target != current) {
         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+    }
+    return target.toFloat() / max
+}
+
+/** 亮度/音量手势的浮层：图标 + 百分比 + 进度条。 */
+@Composable
+private fun BoxScope.GestureLevelHud(
+    value: Float?,
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    if (value == null) return
+    val percent = value.coerceIn(0f, 1f)
+    Column(
+        modifier = modifier
+            .width(88.dp)
+            .background(Color(0xCC000000), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+        Text(
+            text = "${(percent * 100).roundToInt()}%",
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White,
+        )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .background(Color(0x4DFFFFFF), RoundedCornerShape(2.dp)),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(percent)
+                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)),
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.7f),
+        )
+    }
+}
+
+@Composable
+private fun GestureHelpLine(gesture: String, description: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = gesture,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.width(110.dp),
+        )
+        Text(text = description, style = MaterialTheme.typography.bodyMedium)
     }
 }

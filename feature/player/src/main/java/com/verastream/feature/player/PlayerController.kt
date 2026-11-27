@@ -62,7 +62,17 @@ class PlayerController(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
-            _state.update { it.copy(buffering = playbackState == Player.STATE_BUFFERING) }
+            _state.update {
+                it.copy(
+                    buffering = playbackState == Player.STATE_BUFFERING,
+                    // 播放器真正就绪/播完后，首帧加载态必须一起清掉，否则中间会一直转圈
+                    loading = if (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) {
+                        false
+                    } else {
+                        it.loading
+                    },
+                )
+            }
             if (playbackState == Player.STATE_ENDED) {
                 if (settings.autoPlayNext && _state.value.hasNextEpisode) {
                     playNextEpisode()

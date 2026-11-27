@@ -42,6 +42,20 @@ class BrowseViewModel @Inject constructor(
 
     private var loadJob: Job? = null
 
+    /**
+     * 分类结果缓存：切回已经浏览过的标签时直接用内存里的数据渲染，
+     * 不再请求网络，避免每次切标签都重新加载。
+     */
+    private val pageCache = mutableMapOf<String, CachedPage>()
+
+    private data class CachedPage(
+        val items: List<VodSummary>,
+        val page: Int,
+        val hasNext: Boolean,
+    )
+
+    private fun cacheKey(typeId: String?): String = "$sourceId:${typeId.orEmpty()}"
+
     init {
         loadCategories()
     }
@@ -65,7 +79,23 @@ class BrowseViewModel @Inject constructor(
 
     fun selectCategory(typeId: String) {
         if (_uiState.value.selectedTypeId == typeId) return
-        _uiState.update { it.copy(selectedTypeId = typeId) }
+        val cached = pageCache[cacheKey(typeId)]
+        if (cached != null) {
+            loadJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    selectedTypeId = typeId,
+                    items = cached.items,
+                    page = cached.page,
+                    hasNext = cached.hasNext,
+                    loading = false,
+                    loadingMore = false,
+                    error = null,
+                )
+            }
+            return
+        }
+        _uiState.update { it.copy(selectedTypeId = typeId, items = emptyList(), loading = true) }
         loadPage(reset = true)
     }
 
@@ -104,10 +134,16 @@ class BrowseViewModel @Inject constructor(
                 is AppResult.Success -> {
                     val page = result.value
                     _uiState.update { current ->
+                        val items = if (reset) page.items else current.items + page.items
+                        pageCache[cacheKey(current.selectedTypeId)] = CachedPage(
+                            items = items,
+                            page = page.page,
+                            hasNext = page.hasNextPage,
+                        )
                         current.copy(
                             loading = false,
                             loadingMore = false,
-                            items = if (reset) page.items else current.items + page.items,
+                            items = items,
                             page = page.page,
                             hasNext = page.hasNextPage,
                         )

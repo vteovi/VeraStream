@@ -27,9 +27,8 @@ import com.verastream.data.source.maccms.toSummary
 import com.verastream.data.source.maccms.toVodPage
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
@@ -58,28 +57,61 @@ class VodRepository @Inject constructor(
     private val dispatchers: AppDispatchers,
 ) {
 
-    /** 首页：并发拉取所有可用源的第一页最新，单源失败不影响其他源。 */
-    suspend fun homeFeed(limitPerSource: Int = 12): List<SourceFeed> = coroutineScope {
+    /**
+     * 首页渐进式加载：先发出占位行，每个源拉完立刻推一次，
+     * 不必等所有源返回，慢源不会拖住首屏海报的显示。
+     */
+    fun homeFeedFlow(limitPerSource: Int = 12): Flow<List<SourceFeed>> = channelFlow {
         val sources = withContext(dispatchers.io) { sourceDao.getUsable() }
+        if (sources.isEmpty()) {
+            send(emptyList())
+            return@channelFlow
+        }
         val settings = settingsRepository.current()
-        sources.map { entity ->
-            async(dispatchers.io) {
-                val source = entity.toModel()
-                val startedAt = System.currentTimeMillis()
-                val result = fetchListPage(source, settings, typeId = null, page = 1)
-                when (result) {
-                    is AppResult.Success -> {
-                        sourceRepository.recordOutcome(source, true, System.currentTimeMillis() - startedAt)
-                        SourceFeed(source = source, items = result.value.vods.take(limitPerSource).map { it.toSummary(source) })
-                    }
+        val slots = arrayOfNulls<SourceFeed>(sources.size)
 
-                    is AppResult.Failure -> {
-                        sourceRepository.recordOutcome(source, false)
-                        SourceFeed(source = source, error = result.error)
-                    }
+        fun snapshot(): List<SourceFeed> = sources.mapIndexed { index, entity ->
+            slots[index] ?: SourceFeed(source = entity.toModel())
+        }
+
+        send(snapshot())
+
+        val results = Channel<Pair<Int, SourceFeed>>(Channel.UNLIMITED)
+        coroutineScope {
+            sources.forEachIndexed { index, entity ->
+                launch(dispatchers.io) {
+                    results.send(index to loadFeedRow(entity.toModel(), settings, limitPerSource))
                 }
             }
-        }.awaitAll()
+            repeat(sources.size) {
+                val (index, row) = results.receive()
+                slots[index] = row
+                send(snapshot())
+            }
+            results.close()
+        }
+    }
+
+    private suspend fun loadFeedRow(
+        source: Source,
+        settings: AppSettings,
+        limitPerSource: Int,
+    ): SourceFeed {
+        val startedAt = System.currentTimeMillis()
+        return when (val result = fetchListPage(source, settings, typeId = null, page = 1)) {
+            is AppResult.Success -> {
+                sourceRepository.recordOutcome(source, true, System.currentTimeMillis() - startedAt)
+                SourceFeed(
+                    source = source,
+                    items = result.value.vods.take(limitPerSource).map { it.toSummary(source) },
+                )
+            }
+
+            is AppResult.Failure -> {
+                sourceRepository.recordOutcome(source, false)
+                SourceFeed(source = source, error = result.error)
+            }
+        }
     }
 
     /** 分类树，带 24 小时缓存；网络失败时回退到旧缓存。 */

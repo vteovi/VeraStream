@@ -1,7 +1,8 @@
 package com.verastream.feature.browse
 
 import androidx.compose.foundation.gestures.animateScrollBy
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,7 +38,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -128,24 +131,42 @@ fun BrowseScreen(
                 Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    // 内容区左右滑动切换分类（每越过阈值切一个）
+                    // 内容区左右滑动切换分类。
+                    // 在 Initial 阶段先判定方向：横向由这里消费（避免被列表竖向滚动抢走导致"滑了没反应"），
+                    // 竖向则不消费，交给列表正常滚动。
                     .pointerInput(categories.size) {
                         if (categories.size < 2) return@pointerInput
-                        var accumulated = 0f
-                        val threshold = size.width * SWIPE_THRESHOLD_FRACTION
-                        detectHorizontalDragGestures(
-                            onDragEnd = { accumulated = 0f },
-                            onDragCancel = { accumulated = 0f },
-                        ) { change, dragAmount ->
-                            change.consume()
-                            accumulated += dragAmount
-                            if (abs(accumulated) >= threshold) {
-                                val list = latestCategories
-                                val current = list.indexOfFirst { it.typeId == latestState.selectedTypeId }
-                                val target = if (accumulated < 0) current + 1 else current - 1
-                                accumulated = 0f
-                                if (current >= 0 && target in list.indices) {
-                                    viewModel.selectCategory(list[target].typeId)
+                        val slop = viewConfiguration.touchSlop * 1.5f
+                        awaitEachGesture {
+                            val down = awaitFirstDown(
+                                requireUnconsumed = false,
+                                pass = PointerEventPass.Initial,
+                            )
+                            var totalX = 0f
+                            var totalY = 0f
+                            var horizontal = false
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                totalX += change.positionChange().x
+                                totalY += change.positionChange().y
+                                if (!horizontal) {
+                                    // 明显是竖向手势，让给列表
+                                    if (abs(totalY) > slop && abs(totalY) > abs(totalX)) break
+                                    if (abs(totalX) > slop) horizontal = true
+                                }
+                                if (horizontal) {
+                                    change.consume()
+                                    if (abs(totalX) >= size.width * SWIPE_THRESHOLD_FRACTION) {
+                                        val list = latestCategories
+                                        val current = list.indexOfFirst { it.typeId == latestState.selectedTypeId }
+                                        val target = if (totalX < 0f) current + 1 else current - 1
+                                        totalX = 0f
+                                        if (current >= 0 && target in list.indices) {
+                                            viewModel.selectCategory(list[target].typeId)
+                                        }
+                                    }
                                 }
                             }
                         }
