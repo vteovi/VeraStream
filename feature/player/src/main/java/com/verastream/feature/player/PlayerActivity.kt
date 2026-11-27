@@ -10,11 +10,11 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Rational
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
@@ -27,9 +27,10 @@ import kotlin.math.roundToInt
 /**
  * 播放界面：只负责展示与交互，播放器本体由 [PlaybackEngine] 持有，
  * 因此退到后台后播放不会中断，回到界面时状态自动接续。
+ * 继承 FragmentActivity 是为了使用 Cast SDK 自带的 MediaRouteButton（设备选择对话框依赖它）。
  */
 @AndroidEntryPoint
-class PlayerActivity : ComponentActivity() {
+class PlayerActivity : FragmentActivity() {
 
     @Inject
     lateinit var engine: PlaybackEngine
@@ -61,14 +62,14 @@ class PlayerActivity : ComponentActivity() {
         }
         PlaybackService.start(this)
 
-        engine.player.addListener(pipListener)
+        engine.localPlayer.addListener(pipListener)
         updatePipParams()
 
         setContent {
             VeraStreamTheme {
                 val state by engine.controller.state.collectAsStateWithLifecycle()
                 PlayerScreen(
-                    player = engine.player,
+                    player = engine.controller.currentPlayer ?: engine.localPlayer,
                     state = state,
                     onBack = { finish() },
                     onTogglePlay = engine.controller::togglePlay,
@@ -95,7 +96,8 @@ class PlayerActivity : ComponentActivity() {
         super.onUserLeaveHint()
         // Android 12+ 由 setAutoEnterEnabled 接管，这里只处理旧版本
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return
-        if (isInPictureInPictureMode || !engine.player.isPlaying) return
+        if (isInPictureInPictureMode || engine.controller.state.value.casting) return
+        if (!engine.localPlayer.isPlaying) return
         enterPip()
     }
 
@@ -118,11 +120,12 @@ class PlayerActivity : ComponentActivity() {
     /** 同步画中画参数：宽高比跟随视频尺寸，Android 12+ 播放时允许按 Home 自动进入。 */
     private fun updatePipParams() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val player = engine.player
+        val player = engine.localPlayer
+        val casting = engine.controller.state.value.casting
         val builder = PictureInPictureParams.Builder()
         buildAspectRatio()?.let(builder::setAspectRatio)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setAutoEnterEnabled(player.isPlaying)
+            builder.setAutoEnterEnabled(player.isPlaying && !casting)
             builder.setSeamlessResizeEnabled(true)
         }
         val params = builder.build()
@@ -131,7 +134,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun buildAspectRatio(): Rational? {
-        val size = engine.player.videoSize
+        val size = engine.localPlayer.videoSize
         if (size.width <= 0 || size.height <= 0) return null
         val ratio = (size.width.toFloat() * size.pixelWidthHeightRatio / size.height)
             .coerceIn(1f / MAX_PIP_ASPECT, MAX_PIP_ASPECT)
@@ -150,7 +153,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        engine.player.removeListener(pipListener)
+        engine.localPlayer.removeListener(pipListener)
         if (isFinishing && !isChangingConfigurations) {
             // 用户真正关闭播放界面（含画中画关闭按钮）时才停止播放
             engine.stopPlayback()

@@ -4,15 +4,16 @@ import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
 import com.verastream.core.common.AppResult
 import com.verastream.core.common.originOf
 import com.verastream.core.datastore.AppSettings
 import com.verastream.core.datastore.SettingsRepository
 import com.verastream.core.model.DataError
+import com.verastream.core.model.Episode
 import com.verastream.core.model.PlaybackTarget
 import com.verastream.core.model.WatchHistoryEntry
 import com.verastream.data.library.HistoryRepository
@@ -46,41 +47,71 @@ class PlayerController(
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
-    private var player: ExoPlayer? = null
+    private var player: Player? = null
     private var settings: AppSettings = AppSettings()
     private var progressJob: Job? = null
     private var lastSavedAt = 0L
     private var lastTarget: PlaybackTarget? = null
 
-    fun attach(exoPlayer: ExoPlayer) {
-        player = exoPlayer
-        exoPlayer.addListener(object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                _state.update { it.copy(playing = isPlaying) }
-            }
+    /** 当前正在使用的播放内核（本机 ExoPlayer 或投屏 CastPlayer）。 */
+    val currentPlayer: Player? get() = player
 
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                _state.update { it.copy(buffering = playbackState == Player.STATE_BUFFERING) }
-                if (playbackState == Player.STATE_ENDED) {
-                    if (settings.autoPlayNext && _state.value.hasNextEpisode) {
-                        playNextEpisode()
-                    } else {
-                        saveProgress()
-                    }
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            _state.update { it.copy(playing = isPlaying) }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            _state.update { it.copy(buffering = playbackState == Player.STATE_BUFFERING) }
+            if (playbackState == Player.STATE_ENDED) {
+                if (settings.autoPlayNext && _state.value.hasNextEpisode) {
+                    playNextEpisode()
+                } else {
+                    saveProgress()
                 }
             }
+        }
 
-            override fun onPlayerError(error: PlaybackException) {
-                _state.update {
-                    it.copy(
-                        loading = false,
-                        buffering = false,
-                        error = DataError.Parse("播放失败（${error.errorCodeName}），可尝试切换线路"),
-                    )
-                }
+        override fun onPlayerError(error: PlaybackException) {
+            _state.update {
+                it.copy(
+                    loading = false,
+                    buffering = false,
+                    error = DataError.Parse("播放失败（${error.errorCodeName}），可尝试切换线路"),
+                )
             }
-        })
+        }
+    }
+
+    init {
         startProgressLoop()
+    }
+
+    fun attach(target: Player) {
+        if (player === target) return
+        player?.removeListener(playerListener)
+        player = target
+        target.addListener(playerListener)
+    }
+
+    /** 在本地播放与投屏之间切换内核，把当前分集与进度迁移到新内核。 */
+    fun switchPlayer(target: Player, positionMs: Long, playWhenReady: Boolean) {
+        if (player === target) return
+        attach(target)
+        val state = _state.value
+        val episode = state.episode ?: return
+        _state.update { it.copy(buffering = true) }
+        target.setMediaItem(buildMediaItem(state, episode), positionMs.coerceAtLeast(0L))
+        target.prepare()
+        target.playWhenReady = playWhenReady
+    }
+
+    fun setCastAvailable(available: Boolean) {
+        _state.update { it.copy(castAvailable = available) }
+    }
+
+    fun setCasting(casting: Boolean) {
+        _state.update { it.copy(casting = casting, buffering = casting) }
     }
 
     fun load(target: PlaybackTarget) {
@@ -130,7 +161,7 @@ class PlayerController(
         player?.stop()
         player?.clearMediaItems()
         lastTarget = null
-        _state.value = PlayerUiState(loading = false)
+        _state.update { PlayerUiState(loading = false, castAvailable = it.castAvailable) }
     }
 
     fun togglePlay() {
@@ -225,20 +256,32 @@ class PlayerController(
             return
         }
         _state.update { it.copy(loading = true, error = null, buffering = true) }
-        // 标题/副标题/封面会展示在系统媒体通知与锁屏上
+        player.setMediaItem(buildMediaItem(state, episode), startPositionMs.coerceAtLeast(0L))
+        player.prepare()
+        player.playWhenReady = true
+    }
+
+    /** 构造 MediaItem：标题/封面用于系统通知与锁屏，MIME 类型用于投屏接收端识别格式。 */
+    private fun buildMediaItem(state: PlayerUiState, episode: Episode): MediaItem {
         val metadata = MediaMetadata.Builder()
             .setTitle(state.title.ifBlank { "正在播放" })
-            .setArtist(listOfNotNull(state.line?.name, state.episode?.name).joinToString(" · "))
+            .setArtist(listOfNotNull(state.line?.name, episode.name).joinToString(" · "))
             .apply { state.detail?.summary?.pic?.takeIf { it.isNotBlank() }?.let { setArtworkUri(Uri.parse(it)) } }
             .build()
-        val mediaItem = MediaItem.Builder()
+        return MediaItem.Builder()
             .setUri(episode.url)
             .setMediaId("${state.lineIndex}-${state.episodeIndex}")
             .setMediaMetadata(metadata)
+            .apply { inferMimeType(episode.url)?.let(::setMimeType) }
             .build()
-        player.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
-        player.prepare()
-        player.playWhenReady = true
+    }
+
+    private fun inferMimeType(url: String): String? = when {
+        url.contains(".m3u8", ignoreCase = true) -> MimeTypes.APPLICATION_M3U8
+        url.contains(".mpd", ignoreCase = true) -> MimeTypes.APPLICATION_MPD
+        url.contains(".mp4", ignoreCase = true) -> MimeTypes.VIDEO_MP4
+        url.contains(".flv", ignoreCase = true) -> MimeTypes.VIDEO_FLV
+        else -> null
     }
 
     private fun applyHeaders(sourceId: Long) {

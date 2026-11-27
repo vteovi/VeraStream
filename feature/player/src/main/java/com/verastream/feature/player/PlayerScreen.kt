@@ -67,9 +67,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import androidx.mediarouter.app.MediaRouteButton
+import com.google.android.gms.cast.framework.CastButtonFactory
 import com.verastream.core.common.formatPlaybackPosition
 import com.verastream.core.ui.component.toDisplayText
 import kotlin.math.abs
@@ -78,7 +80,7 @@ import kotlin.math.roundToInt
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun PlayerScreen(
-    player: ExoPlayer,
+    player: Player,
     state: PlayerUiState,
     onBack: () -> Unit,
     onTogglePlay: () -> Unit,
@@ -214,6 +216,14 @@ fun PlayerScreen(
                             color = Color.White.copy(alpha = 0.7f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (state.castAvailable) {
+                        AndroidView(
+                            factory = { ctx ->
+                                MediaRouteButton(ctx).also { CastButtonFactory.setUpMediaRouteButton(ctx, it) }
+                            },
+                            modifier = Modifier.size(48.dp),
                         )
                     }
                     IconButton(onClick = onToggleLock) {

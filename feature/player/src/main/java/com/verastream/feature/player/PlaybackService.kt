@@ -22,7 +22,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        mediaSession = MediaSession.Builder(this, engine.player)
+        mediaSession = MediaSession.Builder(this, engine.localPlayer)
             .setSessionActivity(sessionActivity())
             .build()
     }

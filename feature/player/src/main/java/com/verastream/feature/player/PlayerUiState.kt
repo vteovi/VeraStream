@@ -24,6 +24,10 @@ data class PlayerUiState(
     val locked: Boolean = false,
     /** 处于画中画模式，此时不显示任何自绘控件。 */
     val inPip: Boolean = false,
+    /** 设备是否支持投屏（Cast SDK 可用）。 */
+    val castAvailable: Boolean = false,
+    /** 当前是否投屏播放。 */
+    val casting: Boolean = false,
 ) {
     val line: PlayLine? get() = detail?.lines?.getOrNull(lineIndex)
     val episode: Episode? get() = line?.episodes?.getOrNull(episodeIndex)
