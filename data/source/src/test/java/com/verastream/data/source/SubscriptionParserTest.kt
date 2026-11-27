@@ -60,6 +60,62 @@ class SubscriptionParserTest {
     }
 
     @Test
+    fun `TVBox 配置中未标注 type 的苹果CMS 源也能识别`() {
+        val raw = """
+            {
+              "sites": [
+                { "name": "无type的CMS", "api": "https://d.example.com/api.php/provide/vod/" }
+              ]
+            }
+        """.trimIndent()
+
+        val result = (parser.parse(raw) as AppResult.Success).value
+        assertEquals(1, result.entries.size)
+        assertEquals("无type的CMS", result.entries[0].name)
+    }
+
+    @Test
+    fun `TVBox spider 源从 ext 里挖出苹果CMS 接口`() {
+        val raw = """
+            {
+              "sites": [
+                { "key": "csp_A", "name": "聚合源", "type": 3, "api": "csp_MacCmsApi",
+                  "ext": "https://cj.example.com/api.php/provide/vod/" },
+                { "key": "csp_B", "name": "对象ext", "type": 3, "api": "csp_AppYsV2",
+                  "ext": { "site": "https://ys.example.com/api.php/v1.vod" } },
+                { "key": "csp_C", "name": "纯脚本", "type": 3, "api": "csp_Douban",
+                  "ext": "http://x.example.com/douban.json" }
+              ]
+            }
+        """.trimIndent()
+
+        val result = (parser.parse(raw) as AppResult.Success).value
+        assertEquals(2, result.entries.size)
+        assertEquals(1, result.skipped.size)
+    }
+
+    @Test
+    fun `能解析 TVBox 加密配置`() {
+        val plain = """
+            {"sites":[{"name":"加密源","type":1,"api":"https://e.example.com/api.php/provide/vod/"}]}
+        """.trimIndent()
+
+        val result = parser.parse(encryptTvBox(plain))
+        assertTrue(result is AppResult.Success)
+        assertEquals(1, (result as AppResult.Success).value.entries.size)
+    }
+
+    @Test
+    fun `多仓 urls 解析为待拉取地址`() {
+        val raw = """
+            {"urls":[{"url":"https://a.example.com/sub1.json","name":"子仓"},"https://b.example.com/sub2.json"]}
+        """.trimIndent()
+
+        val result = (parser.parse(raw) as AppResult.Success).value
+        assertEquals(2, result.subscriptionUrls.size)
+    }
+
+    @Test
     fun `重复接口只保留一个`() {
         val raw = """
             [
@@ -84,5 +140,27 @@ class SubscriptionParserTest {
         val result = parser.parse("<html></html>")
         assertTrue(result is AppResult.Failure)
         assertTrue((result as AppResult.Failure).error is DataError.Parse)
+    }
+
+    /** 按 TVBox 规则加密：`$#key#$` + AES-128-CBC 密文 + 13 字节 IV，输出十六进制。 */
+    private fun encryptTvBox(plain: String): String {
+        val key = "123456"
+        val iv = "1795703377520"
+        val cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
+        cipher.init(
+            javax.crypto.Cipher.ENCRYPT_MODE,
+            javax.crypto.spec.SecretKeySpec(pad16(key), "AES"),
+            javax.crypto.spec.IvParameterSpec(pad16(iv)),
+        )
+        val body = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+        val bytes = "\$#$key#\$".toByteArray(Charsets.UTF_8) + body + iv.toByteArray(Charsets.UTF_8)
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun pad16(value: String): ByteArray {
+        val out = ByteArray(16) { 0x30 }
+        val bytes = value.toByteArray(Charsets.UTF_8)
+        bytes.copyInto(out, 0, 0, minOf(bytes.size, 16))
+        return out
     }
 }

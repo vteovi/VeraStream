@@ -1,5 +1,7 @@
 package com.verastream.feature.settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,14 +18,17 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -59,6 +64,10 @@ fun SourcesScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var showAddDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
+
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(viewModel::importFromFile)
+    }
 
     LaunchedEffect(state.message) {
         val message = state.message
@@ -104,9 +113,17 @@ fun SourcesScreen(
     if (showImportDialog) {
         ImportDialog(
             onDismiss = { showImportDialog = false },
-            onConfirm = { raw ->
+            onPaste = { raw ->
                 viewModel.importSubscription(raw)
                 showImportDialog = false
+            },
+            onLink = { link ->
+                viewModel.importFromLink(link)
+                showImportDialog = false
+            },
+            onPickFile = {
+                showImportDialog = false
+                filePicker.launch(arrayOf("application/json", "text/plain", "*/*"))
             },
         )
     }
@@ -272,32 +289,61 @@ private fun AddSourceDialog(onDismiss: () -> Unit, onConfirm: (String, String) -
 }
 
 @Composable
-private fun ImportDialog(onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+private fun ImportDialog(
+    onDismiss: () -> Unit,
+    onPaste: (String) -> Unit,
+    onLink: (String) -> Unit,
+    onPickFile: () -> Unit,
+) {
     var raw by remember { mutableStateOf("") }
+    var link by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("导入订阅") },
+        title = { Text("导入 TVBox 订阅") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "粘贴订阅 JSON。支持自有格式、裸数组，以及 TVBox 配置里的 API 型源。",
+                    text = "支持 TVBox 配置（sites 中的苹果CMS API 源）、自有 JSON 与裸数组。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedTextField(
-                    value = raw,
-                    onValueChange = { raw = it },
-                    label = { Text("订阅内容") },
-                    minLines = 6,
-                    maxLines = 10,
+                    value = link,
+                    onValueChange = { link = it },
+                    label = { Text("在线订阅链接") },
+                    placeholder = { Text("https://box.iqinu.com/xxx.json") },
+                    singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Button(
+                    onClick = { onLink(link) },
+                    enabled = link.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("从链接导入")
+                }
+                OutlinedButton(onClick = onPickFile, modifier = Modifier.fillMaxWidth()) {
+                    Text("选择本地 JSON 文件")
+                }
+                HorizontalDivider()
+                OutlinedTextField(
+                    value = raw,
+                    onValueChange = { raw = it },
+                    label = { Text("或粘贴订阅 JSON") },
+                    minLines = 4,
+                    maxLines = 8,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(
+                    onClick = { onPaste(raw) },
+                    enabled = raw.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("导入粘贴内容")
+                }
             }
         },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(raw) }, enabled = raw.isNotBlank()) { Text("导入") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }

@@ -1,18 +1,24 @@
 package com.verastream.feature.settings
 
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.verastream.core.common.AppResult
 import com.verastream.core.model.Source
 import com.verastream.data.source.ImportSummary
 import com.verastream.data.source.SourceRepository
+import com.verastream.data.source.SubscriptionImporter
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class SourcesUiState(
     val sources: List<Source> = emptyList(),
@@ -24,6 +30,8 @@ data class SourcesUiState(
 @HiltViewModel
 class SourcesViewModel @Inject constructor(
     private val sourceRepository: SourceRepository,
+    private val subscriptionImporter: SubscriptionImporter,
+    @ApplicationContext private val context: Context,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SourcesUiState())
@@ -81,14 +89,55 @@ class SourcesViewModel @Inject constructor(
     fun importSubscription(raw: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(busy = true) }
-            when (val result = sourceRepository.importSubscription(raw)) {
+            importRaw(raw, subscriptionName = null)
+        }
+    }
+
+    /** 从在线链接导入：支持 JSON 直链、TVBox 加密配置、多仓，以及含配置链接的网页。 */
+    fun importFromLink(link: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(busy = true, message = null) }
+            when (val result = subscriptionImporter.importFromLink(link)) {
                 is AppResult.Success -> _uiState.update {
                     it.copy(busy = false, importSummary = result.value)
                 }
 
                 is AppResult.Failure -> _uiState.update {
-                    it.copy(busy = false, message = result.error.message ?: "导入失败")
+                    it.copy(busy = false, message = result.error.message ?: "获取在线订阅失败")
                 }
+            }
+        }
+    }
+
+    /** 从本地文件导入（SAF 选择后传入 content:// Uri）。 */
+    fun importFromFile(uri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(busy = true, message = null) }
+            val raw = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        val bytes = stream.readBytes()
+                        if (bytes.size > MAX_FILE_BYTES) null else String(bytes, Charsets.UTF_8)
+                    }
+                }.getOrNull()
+            }
+            if (raw.isNullOrBlank()) {
+                _uiState.update { it.copy(busy = false, message = "读取文件失败，请选择小于 2MB 的 JSON 文件") }
+                return@launch
+            }
+            val fileName = uri.lastPathSegment?.substringAfterLast('/')
+            importRaw(raw, fileName)
+        }
+    }
+
+    private suspend fun importRaw(raw: String, subscriptionName: String?) {
+        when (val result = sourceRepository.importSubscription(raw, subscriptionName)) {
+            is AppResult.Success -> _uiState.update {
+                it.copy(busy = false, importSummary = result.value)
+            }
+
+            is AppResult.Failure -> _uiState.update {
+                it.copy(busy = false, message = result.error.message ?: "导入失败")
             }
         }
     }
@@ -99,5 +148,9 @@ class SourcesViewModel @Inject constructor(
 
     fun consumeImportSummary() {
         _uiState.update { it.copy(importSummary = null) }
+    }
+
+    private companion object {
+        const val MAX_FILE_BYTES = 2 * 1024 * 1024
     }
 }

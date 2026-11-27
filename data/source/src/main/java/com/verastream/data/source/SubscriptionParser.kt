@@ -5,6 +5,7 @@ import com.verastream.core.common.normalizeApiUrl
 import com.verastream.core.model.DataError
 import com.verastream.core.model.SubscriptionEntry
 import com.verastream.core.model.SubscriptionParseResult
+import com.verastream.data.source.tvbox.TvBoxCrypto
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.serialization.json.Json
@@ -15,10 +16,12 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * 订阅解析。主格式为自有 JSON，同时尽力兼容：
+ * 订阅解析。支持的输入：
+ * - 自有 JSON `{sources:[...]}`
  * - 裸数组 `[{name, api}]`
- * - 单个 `{name, api}`
- * - TVBox 配置中的 `sites[type=1]`（仅苹果CMS 接口，spider 类型跳过并说明原因）
+ * - TVBox 配置（含加密配置）：从 `sites` 里挖出真实可用的苹果CMS 接口，
+ *   接口可能直接写在 `api`，也可能藏在 spider 源的 `ext` 里；
+ * - `urls` / `subs` / `subscriptions`：多仓地址，交给上层继续拉取。
  */
 @Singleton
 class SubscriptionParser @Inject constructor() {
@@ -32,14 +35,16 @@ class SubscriptionParser @Inject constructor() {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return AppResult.Failure(DataError.Empty("订阅内容为空"))
 
-        val root = runCatching { json.parseToJsonElement(trimmed) }.getOrNull()
+        // TVBox 加密配置先解出明文 JSON
+        val content = TvBoxCrypto.decode(trimmed) ?: trimmed
+        val root = runCatching { json.parseToJsonElement(content) }.getOrNull()
             ?: return AppResult.Failure(DataError.Parse("订阅内容不是合法 JSON"))
 
         return when (root) {
             is JsonArray -> AppResult.Success(fromArray(root))
             is JsonObject -> when {
                 root["sources"] is JsonArray -> AppResult.Success(fromOwnFormat(root))
-                root["sites"] is JsonArray -> AppResult.Success(fromTvBox(root))
+                root["sites"] is JsonArray || root["urls"] is JsonArray -> AppResult.Success(fromTvBox(root))
                 root["api"] != null -> AppResult.Success(fromArray(JsonArray(listOf(root))))
                 else -> AppResult.Failure(DataError.Parse("无法识别的订阅格式"))
             }
@@ -83,24 +88,96 @@ class SubscriptionParser @Inject constructor() {
     private fun fromTvBox(root: JsonObject): SubscriptionParseResult {
         val entries = mutableListOf<SubscriptionEntry>()
         val skipped = mutableListOf<SubscriptionParseResult.SkippedEntry>()
-        (root["sites"] as JsonArray).forEach { element ->
+        (root["sites"] as? JsonArray)?.forEach { element ->
             val obj = element as? JsonObject ?: return@forEach
-            val name = obj.str("name").orEmpty().ifBlank { "未命名" }
-            val api = obj.str("api").orEmpty()
+            val name = obj.str("name") ?: obj.str("key") ?: "未命名"
             val type = obj.int("type") ?: 0
+            val api = resolveApi(obj)
             when {
-                type != 1 -> skipped += SubscriptionParseResult.SkippedEntry(name, "仅支持 API 型源，已跳过 spider/XPath 源")
-                api.isBlank() -> skipped += SubscriptionParseResult.SkippedEntry(name, "该源未提供 api 地址")
-                !looksLikeMacCms(api) -> skipped += SubscriptionParseResult.SkippedEntry(name, "不是苹果CMS 接口")
+                api == null ->
+                    skipped += SubscriptionParseResult.SkippedEntry(
+                        name,
+                        if (type != 1) "spider/插件源，没有可直接使用的采集接口" else "该源没有可用接口地址",
+                    )
+
+                !looksLikeMacCms(api) ->
+                    skipped += SubscriptionParseResult.SkippedEntry(name, "不是苹果CMS 接口")
+
                 else -> entries += SubscriptionEntry(name = name, api = api, enabled = true)
             }
         }
-        return dedupe(SubscriptionParseResult(entries, skipped))
+        return dedupe(SubscriptionParseResult(entries, skipped, collectSubscriptionUrls(root)))
     }
 
+    /** 取一条 site 能直接用的采集接口：优先 `api`，其次 `url`，最后从 `ext` 里挖。 */
+    private fun resolveApi(obj: JsonObject): String? {
+        obj.str("api")?.takeIf(::isUsableApi)?.let { return it }
+        obj.str("url")?.takeIf(::isUsableApi)?.let { return it }
+        obj["ext"]?.let { ext -> extApi(ext)?.let { return it } }
+        return null
+    }
+
+    /** `ext` 可能是对象、JSON 字符串、数组或纯地址，统一递归找出 http 接口。 */
+    private fun extApi(element: JsonElement): String? = when (element) {
+        is JsonPrimitive -> {
+            if (element is JsonNull) {
+                null
+            } else {
+                val text = element.content.trim()
+                when {
+                    text.startsWith("http") -> text.takeIf(::isUsableApi)
+                    text.startsWith("{") || text.startsWith("[") ->
+                        runCatching { json.parseToJsonElement(text) }.getOrNull()?.let(::extApi)
+
+                    else -> null
+                }
+            }
+        }
+
+        is JsonObject ->
+            EXT_KEYS.firstNotNullOfOrNull { key -> element.str(key)?.takeIf(::isUsableApi) }
+                ?: element.values.firstNotNullOfOrNull(::extApi)
+
+        is JsonArray -> element.firstNotNullOfOrNull(::extApi)
+        else -> null
+    }
+
+    /** 多仓里指向其它配置的地址。 */
+    private fun collectSubscriptionUrls(root: JsonObject): List<String> {
+        val result = LinkedHashSet<String>()
+        URL_KEYS.forEach { key ->
+            (root[key] as? JsonArray)?.forEach { element ->
+                val candidate = when (element) {
+                    is JsonObject -> element.str("url") ?: element.str("api") ?: element.str("ext")
+                    is JsonPrimitive ->
+                        if (element is JsonNull) null else element.content.trim().ifBlank { null }
+
+                    else -> null
+                }
+                if (candidate != null && isHttpUrl(candidate)) result += candidate
+            }
+        }
+        return result.toList()
+    }
+
+    /** 能直接当采集接口使用：http 地址，且不是脚本 / 配置 / 多域名列表。 */
+    private fun isUsableApi(value: String): Boolean {
+        if (!value.startsWith("http://") && !value.startsWith("https://")) return false
+        if (value.contains(',') || value.contains(' ')) return false
+        return !ASSET_PATTERN.containsMatchIn(value.lowercase())
+    }
+
+    private fun isHttpUrl(value: String): Boolean =
+        value.startsWith("http://") || value.startsWith("https://")
+
+    /** 苹果CMS 采集接口的常见形态：`api.php/provide/vod`、`api.php/v1.vod`、`/api/provide/vod/` 等。 */
     private fun looksLikeMacCms(api: String): Boolean {
         val lower = api.lowercase()
-        return lower.contains("api.php") || lower.contains("provide/vod")
+        return lower.contains("provide/vod") ||
+            lower.contains("api.php") ||
+            lower.contains("v1.vod") ||
+            lower.contains("ajax/data") ||
+            (lower.contains(".php") && (lower.contains("api") || lower.contains("vod")))
     }
 
     private fun dedupe(result: SubscriptionParseResult): SubscriptionParseResult {
@@ -129,5 +206,11 @@ class SubscriptionParser @Inject constructor() {
         if (primitive is JsonNull) return null
         val content = primitive.content.trim()
         return content.ifEmpty { null }
+    }
+
+    private companion object {
+        val EXT_KEYS = listOf("url", "api", "extend", "siteUrl", "site", "baseUrl", "base_url")
+        val URL_KEYS = listOf("urls", "subs", "subscriptions")
+        val ASSET_PATTERN = Regex("""\.(?:json|txt|js|mjs|ya?ml)(?:[?#]|$)""")
     }
 }

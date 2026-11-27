@@ -12,6 +12,7 @@ import com.verastream.core.datastore.SettingsRepository
 import com.verastream.core.model.DataError
 import com.verastream.core.model.Source
 import com.verastream.core.model.SourceHealth
+import com.verastream.core.model.SubscriptionEntry
 import com.verastream.core.model.SubscriptionParseResult
 import com.verastream.data.source.maccms.MacCmsClient
 import com.verastream.data.source.maccms.MacCmsUrl
@@ -158,44 +159,58 @@ class SourceRepository @Inject constructor(
     ): AppResult<ImportSummary> = withContext(dispatchers.io) {
         when (val parsed = subscriptionParser.parse(raw)) {
             is AppResult.Failure -> parsed
-            is AppResult.Success -> {
-                var added = 0
-                var updated = 0
-                val skipped = parsed.value.skipped.toMutableList()
-                val now = System.currentTimeMillis()
+            is AppResult.Success ->
+                AppResult.Success(
+                    importEntries(
+                        entries = parsed.value.entries,
+                        skippedEntries = parsed.value.skipped,
+                        subscriptionName = subscriptionName,
+                    ),
+                )
+        }
+    }
 
-                parsed.value.entries.forEach { entry ->
-                    val normalized = normalizeApiUrl(entry.api)
-                    if (normalized.isBlank()) {
-                        skipped += SubscriptionParseResult.SkippedEntry(entry.name, "接口地址为空")
-                        return@forEach
-                    }
-                    val existing = sourceDao.getByApiUrl(normalized)
-                    if (existing == null) {
-                        sourceDao.insert(
-                            SourceEntity(
-                                name = entry.name.trim().ifBlank { displayNameOf(normalized) },
-                                apiUrl = normalized,
-                                enabled = entry.enabled,
-                                subscriptionName = subscriptionName,
-                                createdAt = now,
-                            ),
-                        )
-                        added++
-                    } else {
-                        sourceDao.updateMeta(
-                            id = existing.id,
-                            name = entry.name.trim().ifBlank { existing.name },
-                            apiUrl = normalized,
-                            enabled = entry.enabled,
-                            sortOrder = existing.sortOrder,
-                        )
-                        updated++
-                    }
-                }
-                AppResult.Success(ImportSummary(added = added, updated = updated, skipped = skipped))
+    /** 把解析好的条目写入数据库，已有的接口更新名称与启用状态，不做重复插入。 */
+    suspend fun importEntries(
+        entries: List<SubscriptionEntry>,
+        skippedEntries: List<SubscriptionParseResult.SkippedEntry> = emptyList(),
+        subscriptionName: String? = null,
+    ): ImportSummary = withContext(dispatchers.io) {
+        var added = 0
+        var updated = 0
+        val skipped = skippedEntries.toMutableList()
+        val now = System.currentTimeMillis()
+
+        entries.forEach { entry ->
+            val normalized = normalizeApiUrl(entry.api)
+            if (normalized.isBlank()) {
+                skipped += SubscriptionParseResult.SkippedEntry(entry.name, "接口地址为空")
+                return@forEach
+            }
+            val existing = sourceDao.getByApiUrl(normalized)
+            if (existing == null) {
+                sourceDao.insert(
+                    SourceEntity(
+                        name = entry.name.trim().ifBlank { displayNameOf(normalized) },
+                        apiUrl = normalized,
+                        enabled = entry.enabled,
+                        subscriptionName = subscriptionName,
+                        createdAt = now,
+                    ),
+                )
+                added++
+            } else {
+                sourceDao.updateMeta(
+                    id = existing.id,
+                    name = entry.name.trim().ifBlank { existing.name },
+                    apiUrl = normalized,
+                    enabled = entry.enabled,
+                    sortOrder = existing.sortOrder,
+                )
+                updated++
             }
         }
+        ImportSummary(added = added, updated = updated, skipped = skipped)
     }
 
     private fun displayNameOf(apiUrl: String): String {
