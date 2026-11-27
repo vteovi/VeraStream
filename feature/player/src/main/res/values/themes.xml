@@ -1,9 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.VeraStream.Player" parent="android:Theme.Material.NoActionBar">
+    <!--
+      播放器主题。必须基于 AppCompat 系且 colorBackground 必须不透明：
+      Cast 的 MediaRouteButton 与设备选择对话框会读取 colorBackground 计算明暗/对比度，
+      framework 主题下该属性解析为透明(#0) 会直接抛
+      "background can not be translucent" 导致进播放页即闪退。
+    -->
+    <style name="Theme.VeraStream.Player" parent="Theme.AppCompat.NoActionBar">
         <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:colorBackground">#FF000000</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <!-- 专供 Cast 路由按钮使用：不透明深色背景，保证按钮图标在深色播放器上可见。 -->
+    <style name="Theme.VeraStream.Player.Cast" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:colorBackground">#FF000000</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
     </style>
 </resources>

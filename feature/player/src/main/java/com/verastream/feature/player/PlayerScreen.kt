@@ -5,6 +5,7 @@ package com.verastream.feature.player
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.view.ContextThemeWrapper
 import android.media.AudioManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -246,7 +247,10 @@ fun PlayerScreen(
                     if (state.castAvailable) {
                         AndroidView(
                             factory = { ctx ->
-                                MediaRouteButton(ctx).also { CastButtonFactory.setUpMediaRouteButton(ctx, it) }
+                                // 用专用主题包裹：MediaRouteButton 构造时要求 colorBackground 不透明
+                                val themed = ContextThemeWrapper(ctx, R.style.Theme_VeraStream_Player_Cast)
+                                MediaRouteButton(themed)
+                                    .also { CastButtonFactory.setUpMediaRouteButton(themed, it) }
                             },
                             modifier = Modifier.size(48.dp),
                         )
