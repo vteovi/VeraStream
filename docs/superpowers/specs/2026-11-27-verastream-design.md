@@ -27,7 +27,13 @@ VeraStream 是一个**纯客户端**的影视聚合播放器：本身不提供�
 | 异步 | 协程 + Flow |
 | 导航 | androidx.navigation-compose，单 Activity |
 | 日志 | Timber（release 关闭） |
-| 构建 | Gradle KTS + Version Catalog（`libs.versions.toml`），minSdk 24 / compileSdk 34 / targetSdk 34（当前 SDK 已装 platform-34、build-tools 34.0.0，JDK 17） |
+| 构建 | Gradle KTS + Version Catalog（`libs.versions.toml`），minSdk 24 / compileSdk 35 / targetSdk 35，JDK 17 |
+
+本机 SDK 当前只装了 platform-34 / build-tools 34.0.0；近版本 Compose 与 Media3 要求 compileSdk 35，因此首次构建前需一次性安装：
+
+```
+sdkmanager "platforms;android-35" "build-tools;35.0.0"
+```
 
 包名：`com.verastream.app`。
 
@@ -48,7 +54,8 @@ VeraStream 是一个**纯客户端**的影视聚合播放器：本身不提供�
 :feature:search       聚合搜索
 :feature:detail       详情与选集
 :feature:player       播放器
-:feature:settings     设置、源管理、订阅导入、收藏/历史页
+:feature:settings     设置、源管理、订阅导入
+:feature:library      收藏、观看历史
 ```
 
 依赖方向单向：`feature:* → data:* → core:*`；`feature` 之间互不依赖，通过导航参数与共享的 `:core:model` 协作。
@@ -121,7 +128,7 @@ data class Episode(val index: Int, val name: String, val url: String)
 
 兼容处理：
 
-- 部分站点只实现 `ac=videolist`（不含播放地址），探测失败时降级尝试，并把该源标记为 `DEGRADED` + "不支持详情" 的能力位。
+- 部分站点只实现 `ac=videolist`（不含播放地址），探测失败时降级尝试，并把该源标记为 `DEGRADED`，详情页明确提示"该源仅支持浏览，无播放地址"。
 - 部分站点 `ac=detail` 需要 `ids` 才返回播放地址，列表页仅取摘要。
 - 站点可能返回 XML（`at=xml`）——v1 不支持，识别后明确报 `DataError.Unsupported`，而不是静默空列表。
 
@@ -189,7 +196,7 @@ data class Episode(val index: Int, val name: String, val url: String)
 
 - 独立 `PlayerActivity`，横屏沉浸式；`ExoPlayer` 随 Activity 生命周期创建释放（v1 不做后台音频）。
 - `OkHttpDataSource.Factory` 注入源级 UA / Referer；`ResolvingDataSource` 处理相对地址与协议补全。
-- 渲染：`MediaCodecVideoRenderer` 硬解优先，解码失败自动改用 `MediaCodecSelector` 的软解回落（Media3 内置无 FFmpeg 软解，真实软解留待 v1.1 接 `nextlib-media3ext`）；轨道探测失败时提示可切换线路。
+- 渲染：硬解优先（`MediaCodecVideoRenderer` 默认选择硬件解码器）。Media3 官方包**不含**视频软解器，因此"软解"不作为 v1 能力承诺：解码失败时提示原因并提供"换线路"；真实软解待 v1.1 接入 FFmpeg 扩展。
 - 交互：双击播放/暂停、横向拖动进度、纵向左半边调亮度右半边调音量、长按 2 倍速（松手恢复）、倍速菜单（0.5/0.75/1/1.25/1.5/2）、画面比例（适应/拉伸/裁剪）、锁定、Android 12+ 画中画。
 - 进度：每 5s 与 `onPause` 写 Room；再次进入该片自动定位到上次分集与位置。
 - 选集：底部抽屉；自动连播下一集，倒数 5s 可取消；播完最后一集回到详情。
@@ -208,7 +215,7 @@ Room 表：
 | `watch_history` | `(source_id, vod_id)` | `vod_name`、`vod_pic`、`line_name`、`line_index`、`episode_index`、`episode_name`、`position_ms`、`duration_ms`、`updated_at` |
 | `search_history` | `keyword` | `last_used_at` |
 
-DataStore 键：`ua`、`referer`、`connect_timeout_ms`、`read_timeout_ms`、`http_proxy`、`prefer_hardware_decode`、`default_speed`、`auto_play_next`、`max_search_sources`、`theme`、`image_proxy`。
+DataStore 键：`ua`、`referer`、`connect_timeout_ms`、`read_timeout_ms`、`default_speed`、`auto_play_next`、`max_search_sources`、`theme`。
 
 ## 11. 错误处理
 
