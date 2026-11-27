@@ -39,6 +39,6 @@ dependencies {
     api(libs.androidx.compose.ui.tooling.preview)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
-    implementation(libs.coil.compose)
-    implementation(libs.coil.network.okhttp)
+    api(libs.coil.compose)
+    api(libs.coil.network.okhttp)
 }

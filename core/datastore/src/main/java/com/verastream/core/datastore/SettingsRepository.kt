@@ -1,0 +1,76 @@
+package com.verastream.core.datastore
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.IOException
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
+
+@Singleton
+class SettingsRepository @Inject constructor(
+    @ApplicationContext private val context: Context,
+) {
+    private object Keys {
+        val userAgent = stringPreferencesKey("user_agent")
+        val referer = stringPreferencesKey("referer")
+        val connectTimeout = longPreferencesKey("connect_timeout_ms")
+        val readTimeout = longPreferencesKey("read_timeout_ms")
+        val defaultSpeed = floatPreferencesKey("default_speed")
+        val autoPlayNext = booleanPreferencesKey("auto_play_next")
+        val maxSearchSources = intPreferencesKey("max_search_sources")
+    }
+
+    val flow: Flow<AppSettings> = context.settingsDataStore.data
+        .catch { error ->
+            if (error is IOException) emit(emptyPreferences()) else throw error
+        }
+        .map { prefs ->
+            val defaults = AppSettings()
+            AppSettings(
+                userAgent = prefs[Keys.userAgent] ?: defaults.userAgent,
+                referer = prefs[Keys.referer] ?: defaults.referer,
+                connectTimeoutMs = prefs[Keys.connectTimeout] ?: defaults.connectTimeoutMs,
+                readTimeoutMs = prefs[Keys.readTimeout] ?: defaults.readTimeoutMs,
+                defaultSpeed = prefs[Keys.defaultSpeed] ?: defaults.defaultSpeed,
+                autoPlayNext = prefs[Keys.autoPlayNext] ?: defaults.autoPlayNext,
+                maxSearchSources = prefs[Keys.maxSearchSources] ?: defaults.maxSearchSources,
+            )
+        }
+
+    suspend fun current(): AppSettings = flow.first()
+
+    suspend fun setUserAgent(value: String) = edit { it[Keys.userAgent] = value.trim() }
+
+    suspend fun setReferer(value: String) = edit { it[Keys.referer] = value.trim() }
+
+    suspend fun setTimeouts(connectMs: Long, readMs: Long) = edit {
+        it[Keys.connectTimeout] = connectMs.coerceIn(3_000L, 60_000L)
+        it[Keys.readTimeout] = readMs.coerceIn(3_000L, 60_000L)
+    }
+
+    suspend fun setDefaultSpeed(value: Float) = edit { it[Keys.defaultSpeed] = value }
+
+    suspend fun setAutoPlayNext(value: Boolean) = edit { it[Keys.autoPlayNext] = value }
+
+    suspend fun setMaxSearchSources(value: Int) = edit { it[Keys.maxSearchSources] = value.coerceIn(1, 200) }
+
+    private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
+        context.settingsDataStore.edit(block)
+    }
+}

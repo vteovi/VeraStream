@@ -1,0 +1,303 @@
+package com.verastream.feature.settings
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.verastream.core.model.Source
+import com.verastream.core.model.SourceHealth
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SourcesScreen(
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit,
+    viewModel: SourcesViewModel = hiltViewModel(),
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    var showAddDialog by remember { mutableStateOf(false) }
+    var showImportDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.message) {
+        val message = state.message
+        if (message != null) {
+            snackbarHostState.showSnackbar(message)
+            viewModel.consumeMessage()
+        }
+    }
+
+    state.importSummary?.let { summary ->
+        AlertDialog(
+            onDismissRequest = viewModel::consumeImportSummary,
+            title = { Text("导入完成") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("新增 ${summary.added} 个源，更新 ${summary.updated} 个")
+                    if (summary.skipped.isNotEmpty()) {
+                        Text("跳过 ${summary.skipped.size} 个：")
+                        summary.skipped.take(5).forEach { skipped ->
+                            Text(
+                                text = "· ${skipped.name}：${skipped.reason}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = viewModel::consumeImportSummary) { Text("知道了") } },
+        )
+    }
+
+    if (showAddDialog) {
+        AddSourceDialog(
+            onDismiss = { showAddDialog = false },
+            onConfirm = { name, api ->
+                viewModel.addSource(name, api)
+                showAddDialog = false
+            },
+        )
+    }
+
+    if (showImportDialog) {
+        ImportDialog(
+            onDismiss = { showImportDialog = false },
+            onConfirm = { raw ->
+                viewModel.importSubscription(raw)
+                showImportDialog = false
+            },
+        )
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("源管理") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = viewModel::checkAll) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "全部检测")
+                    }
+                    IconButton(onClick = { showImportDialog = true }) {
+                        Icon(Icons.Filled.FileDownload, contentDescription = "导入订阅")
+                    }
+                    TextButton(onClick = onOpenSettings) { Text("设置") }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
+            )
+        },
+        floatingActionButton = {
+            FloatingActionButton(onClick = { showAddDialog = true }) {
+                Icon(Icons.Filled.Add, contentDescription = "添加源")
+            }
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            if (state.busy) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            if (state.sources.isEmpty()) {
+                Text(
+                    text = "还没有源。点击右下角添加接口，或用右上角导入订阅。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(24.dp),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(state.sources, key = { it.id }) { source ->
+                        SourceCard(
+                            source = source,
+                            onToggle = { enabled -> viewModel.setEnabled(source.id, enabled) },
+                            onDelete = { viewModel.deleteSource(source.id) },
+                            onCheck = { viewModel.checkOne(source) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SourceCard(
+    source: Source,
+    onToggle: (Boolean) -> Unit,
+    onDelete: () -> Unit,
+    onCheck: () -> Unit,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = source.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = source.apiUrl,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = when (source.health) {
+                            SourceHealth.OK -> "可用"
+                            SourceHealth.DEGRADED -> "不稳定"
+                            SourceHealth.DEAD -> "不可用"
+                            SourceHealth.UNKNOWN -> "未检测"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = when (source.health) {
+                            SourceHealth.OK -> MaterialTheme.colorScheme.secondary
+                            SourceHealth.UNKNOWN -> MaterialTheme.colorScheme.onSurfaceVariant
+                            else -> MaterialTheme.colorScheme.error
+                        },
+                    )
+                    source.latencyMs?.let { latency ->
+                        Text(
+                            text = "${latency}ms",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            TextButton(onClick = onCheck) { Text("检测") }
+            Switch(checked = source.enabled, onCheckedChange = onToggle)
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = Icons.Filled.Delete,
+                    contentDescription = "删除",
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddSourceDialog(onDismiss: () -> Unit, onConfirm: (String, String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var api by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("添加源") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("名称（可留空）") },
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = api,
+                    onValueChange = { api = it },
+                    label = { Text("苹果CMS 接口地址") },
+                    placeholder = { Text("https://example.com/api.php/provide/vod/") },
+                    singleLine = true,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(name, api) }, enabled = api.isNotBlank()) { Text("添加") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+@Composable
+private fun ImportDialog(onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var raw by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("导入订阅") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "粘贴订阅 JSON。支持自有格式、裸数组，以及 TVBox 配置里的 API 型源。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = raw,
+                    onValueChange = { raw = it },
+                    label = { Text("订阅内容") },
+                    minLines = 6,
+                    maxLines = 10,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(raw) }, enabled = raw.isNotBlank()) { Text("导入") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}

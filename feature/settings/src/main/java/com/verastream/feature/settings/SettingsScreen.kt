@@ -1,0 +1,188 @@
+package com.verastream.feature.settings
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    onBack: () -> Unit,
+    viewModel: SettingsViewModel = hiltViewModel(),
+) {
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    var uaInput by remember(settings.userAgent) { mutableStateOf(settings.userAgent) }
+    var refererInput by remember(settings.referer) { mutableStateOf(settings.referer) }
+    var maxSearchInput by remember(settings.maxSearchSources) {
+        mutableStateOf(settings.maxSearchSources.toString())
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("设置") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
+            )
+        },
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            item {
+                SectionTitle("网络")
+            }
+            item {
+                OutlinedTextField(
+                    value = uaInput,
+                    onValueChange = {
+                        uaInput = it
+                        viewModel.setUserAgent(it)
+                    },
+                    label = { Text("User-Agent") },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2,
+                )
+            }
+            item {
+                OutlinedTextField(
+                    value = refererInput,
+                    onValueChange = {
+                        refererInput = it
+                        viewModel.setReferer(it)
+                    },
+                    label = { Text("Referer（留空则用源站域名）") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+            }
+            item {
+                Column {
+                    Text(
+                        text = "请求超时",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(10_000L, 15_000L, 20_000L, 30_000L).forEach { seconds ->
+                            FilterChip(
+                                selected = settings.readTimeoutMs == seconds,
+                                onClick = { viewModel.setTimeouts(seconds, seconds) },
+                                label = { Text("${seconds / 1000}s") },
+                            )
+                        }
+                    }
+                }
+            }
+
+            item { HorizontalDivider() }
+            item { SectionTitle("播放") }
+
+            item {
+                Column {
+                    Text(
+                        text = "默认倍速",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(0.75f, 1f, 1.25f, 1.5f, 2f).forEach { speed ->
+                            FilterChip(
+                                selected = settings.defaultSpeed == speed,
+                                onClick = { viewModel.setDefaultSpeed(speed) },
+                                label = { Text("${speed}x") },
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "自动连播下一集",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = settings.autoPlayNext,
+                        onCheckedChange = viewModel::setAutoPlayNext,
+                    )
+                }
+            }
+
+            item { HorizontalDivider() }
+            item { SectionTitle("搜索") }
+
+            item {
+                OutlinedTextField(
+                    value = maxSearchInput,
+                    onValueChange = { value ->
+                        maxSearchInput = value.filter { it.isDigit() }
+                        maxSearchInput.toIntOrNull()?.let(viewModel::setMaxSearchSources)
+                    },
+                    label = { Text("参与搜索的源数量上限") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            item { HorizontalDivider() }
+            item {
+                Text(
+                    text = "VeraStream 不提供任何内容，所有源由使用者自行添加。请确认你所在地的法律法规。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onBackground,
+    )
+}

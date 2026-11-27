@@ -19,8 +19,8 @@ VeraStream 是一个**纯客户端**的影视聚合播放器：本身不提供�
 |---|---|
 | 语言 / UI | Kotlin + Jetpack Compose（Material 3） |
 | 播放 | AndroidX Media3 / ExoPlayer + `media3-datasource-okhttp` |
-| 网络 | OkHttp + Retrofit + kotlinx.serialization（宽松模式解析） |
-| 本地库 | Room |
+| 网络 | OkHttp（直接构造请求，便于按字节做字符集嗅探与逐请求设置 UA/Referer） |
+| 本地库 | Room 2.6.1（KSP1 生成，`exportSchema` 开启） |
 | 偏好存储 | DataStore Preferences |
 | 依赖注入 | Hilt |
 | 图片 | Coil 3 |

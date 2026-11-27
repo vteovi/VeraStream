@@ -56,6 +56,18 @@ dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:common"))
     implementation(project(":core:ui"))
+    implementation(project(":core:network"))
+    implementation(project(":core:database"))
+    implementation(project(":core:datastore"))
+    implementation(project(":data:source"))
+    implementation(project(":data:library"))
+    implementation(project(":feature:home"))
+    implementation(project(":feature:browse"))
+    implementation(project(":feature:search"))
+    implementation(project(":feature:detail"))
+    implementation(project(":feature:player"))
+    implementation(project(":feature:settings"))
+    implementation(project(":feature:library"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
@@ -71,6 +83,10 @@ dependencies {
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
     implementation(libs.hilt.navigation.compose)
+
+    implementation(libs.okhttp)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
 
     implementation(libs.timber)
 

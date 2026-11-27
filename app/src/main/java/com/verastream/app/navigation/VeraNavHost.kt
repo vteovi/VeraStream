@@ -1,0 +1,111 @@
+package com.verastream.app.navigation
+
+import android.content.Context
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.verastream.feature.browse.BrowseScreen
+import com.verastream.feature.detail.DetailScreen
+import com.verastream.feature.home.HomeScreen
+import com.verastream.feature.library.LibraryScreen
+import com.verastream.feature.player.PlayerActivity
+import com.verastream.feature.search.SearchScreen
+import com.verastream.feature.settings.SettingsScreen
+import com.verastream.feature.settings.SourcesScreen
+
+object Routes {
+    const val HOME = "home"
+    const val SEARCH = "search"
+    const val LIBRARY = "library"
+    const val SOURCES = "sources"
+    const val SETTINGS = "settings"
+    const val DETAIL = "detail/{sourceId}/{vodId}"
+    const val BROWSE = "browse/{sourceId}?title={title}"
+
+    fun detail(sourceId: Long, vodId: String) = "detail/$sourceId/$vodId"
+
+    fun browse(sourceId: Long, title: String) =
+        "browse/$sourceId?title=${java.net.URLEncoder.encode(title, "UTF-8")}"
+}
+
+@Composable
+fun VeraNavHost() {
+    val navController = rememberNavController()
+    val context = LocalContext.current
+
+    NavHost(navController = navController, startDestination = Routes.HOME) {
+        composable(Routes.HOME) {
+            HomeScreen(
+                onOpenDetail = { sourceId, vodId -> navController.navigate(Routes.detail(sourceId, vodId)) },
+                onOpenBrowse = { sourceId, name -> navController.navigate(Routes.browse(sourceId, name)) },
+                onOpenSearch = { navController.navigate(Routes.SEARCH) },
+                onOpenSources = { navController.navigate(Routes.SOURCES) },
+                onOpenLibrary = { navController.navigate(Routes.LIBRARY) },
+            )
+        }
+
+        composable(Routes.SEARCH) {
+            SearchScreen(
+                onBack = { navController.popBackStack() },
+                onOpenDetail = { sourceId, vodId -> navController.navigate(Routes.detail(sourceId, vodId)) },
+            )
+        }
+
+        composable(Routes.LIBRARY) {
+            LibraryScreen(
+                onBack = { navController.popBackStack() },
+                onOpenDetail = { sourceId, vodId -> navController.navigate(Routes.detail(sourceId, vodId)) },
+            )
+        }
+
+        composable(Routes.SOURCES) {
+            SourcesScreen(
+                onBack = { navController.popBackStack() },
+                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+            )
+        }
+
+        composable(Routes.SETTINGS) {
+            SettingsScreen(onBack = { navController.popBackStack() })
+        }
+
+        composable(
+            route = Routes.DETAIL,
+            arguments = listOf(
+                navArgument("sourceId") { type = NavType.LongType },
+                navArgument("vodId") { type = NavType.StringType },
+            ),
+        ) {
+            DetailScreen(
+                title = "",
+                onBack = { navController.popBackStack() },
+                onPlay = { target -> context.startPlayer(target) },
+            )
+        }
+
+        composable(
+            route = Routes.BROWSE,
+            arguments = listOf(
+                navArgument("sourceId") { type = NavType.LongType },
+                navArgument("title") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+            ),
+        ) { entry ->
+            BrowseScreen(
+                title = entry.arguments?.getString("title").orEmpty(),
+                onBack = { navController.popBackStack() },
+                onOpenDetail = { sourceId, vodId -> navController.navigate(Routes.detail(sourceId, vodId)) },
+            )
+        }
+    }
+}
+
+private fun Context.startPlayer(target: com.verastream.core.model.PlaybackTarget) {
+    startActivity(PlayerActivity.createIntent(this, target))
+}

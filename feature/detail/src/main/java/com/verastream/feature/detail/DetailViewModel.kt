@@ -1,0 +1,126 @@
+package com.verastream.feature.detail
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.verastream.core.common.AppResult
+import com.verastream.core.model.DataError
+import com.verastream.core.model.PlaybackTarget
+import com.verastream.core.model.VodDetail
+import com.verastream.core.model.WatchHistoryEntry
+import com.verastream.data.library.FavoriteRepository
+import com.verastream.data.library.HistoryRepository
+import com.verastream.data.source.VodRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class DetailUiState(
+    val loading: Boolean = true,
+    val detail: VodDetail? = null,
+    val error: DataError? = null,
+    val isFavorite: Boolean = false,
+    val resume: WatchHistoryEntry? = null,
+    val selectedLine: Int = 0,
+) {
+    val hasResume: Boolean get() = resume != null && (resume.positionMs > 0L || resume.episodeIndex > 0)
+}
+
+@HiltViewModel
+class DetailViewModel @Inject constructor(
+    private val vodRepository: VodRepository,
+    private val favoriteRepository: FavoriteRepository,
+    private val historyRepository: HistoryRepository,
+    savedStateHandle: SavedStateHandle,
+) : ViewModel() {
+
+    private val sourceId: Long = savedStateHandle.get<Long>("sourceId") ?: 0L
+    private val vodId: String = savedStateHandle.get<String>("vodId").orEmpty()
+
+    private val _uiState = MutableStateFlow(DetailUiState())
+    val uiState: StateFlow<DetailUiState> = _uiState.asStateFlow()
+
+    init {
+        load()
+        viewModelScope.launch {
+            favoriteRepository.observeIsFavorite(sourceId, vodId).collect { isFavorite ->
+                _uiState.update { it.copy(isFavorite = isFavorite) }
+            }
+        }
+        viewModelScope.launch {
+            val resume = historyRepository.get(sourceId, vodId)
+            _uiState.update { state ->
+                state.copy(
+                    resume = resume,
+                    selectedLine = resume?.lineIndex ?: state.selectedLine,
+                )
+            }
+        }
+    }
+
+    fun load() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(loading = true, error = null) }
+            when (val result = vodRepository.detail(sourceId, vodId)) {
+                is AppResult.Success -> _uiState.update {
+                    it.copy(
+                        loading = false,
+                        detail = result.value,
+                        selectedLine = it.selectedLine.coerceIn(0, maxOf(result.value.lines.lastIndex, 0)),
+                    )
+                }
+
+                is AppResult.Failure -> _uiState.update {
+                    it.copy(loading = false, error = result.error)
+                }
+            }
+        }
+    }
+
+    fun selectLine(index: Int) {
+        _uiState.update { it.copy(selectedLine = index) }
+    }
+
+    fun toggleFavorite() {
+        val detail = _uiState.value.detail ?: return
+        viewModelScope.launch {
+            val current = _uiState.value.isFavorite
+            if (current) {
+                favoriteRepository.remove(detail.summary.sourceId, detail.summary.vodId)
+            } else {
+                favoriteRepository.add(detail.summary)
+            }
+        }
+    }
+
+    /** 从第一集开始播放，或从上次位置继续。 */
+    fun buildTarget(episodeIndex: Int?, fromResume: Boolean): PlaybackTarget? {
+        val state = _uiState.value
+        val detail = state.detail ?: return null
+        val resume = state.resume
+        val lineIndex = state.selectedLine.coerceIn(0, maxOf(detail.lines.lastIndex, 0))
+        val targetEpisode = when {
+            episodeIndex != null -> episodeIndex
+            fromResume && resume != null -> resume.episodeIndex
+            else -> 0
+        }
+        val position = if (fromResume && resume != null && resume.episodeIndex == targetEpisode) {
+            resume.positionMs
+        } else {
+            0L
+        }
+        return PlaybackTarget(
+            sourceId = detail.summary.sourceId,
+            vodId = detail.summary.vodId,
+            vodName = detail.summary.name,
+            vodPic = detail.summary.pic,
+            lineIndex = lineIndex,
+            episodeIndex = targetEpisode,
+            positionMs = position,
+        )
+    }
+}

@@ -1,0 +1,55 @@
+package com.verastream.core.database.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import com.verastream.core.database.entity.SourceEntity
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface SourceDao {
+
+    @Query("SELECT * FROM sources ORDER BY sort_order ASC, id ASC")
+    fun observeAll(): Flow<List<SourceEntity>>
+
+    @Query("SELECT * FROM sources ORDER BY sort_order ASC, id ASC")
+    suspend fun getAll(): List<SourceEntity>
+
+    @Query("SELECT * FROM sources WHERE enabled = 1 AND health != 'DEAD' ORDER BY sort_order ASC, id ASC")
+    suspend fun getUsable(): List<SourceEntity>
+
+    @Query("SELECT * FROM sources WHERE id = :id")
+    suspend fun getById(id: Long): SourceEntity?
+
+    @Query("SELECT * FROM sources WHERE api_url = :apiUrl LIMIT 1")
+    suspend fun getByApiUrl(apiUrl: String): SourceEntity?
+
+    @Query("SELECT COUNT(*) FROM sources")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(entity: SourceEntity): Long
+
+    @Update
+    suspend fun update(entity: SourceEntity)
+
+    @Query(
+        "UPDATE sources SET name = :name, api_url = :apiUrl, enabled = :enabled, " +
+            "sort_order = :sortOrder WHERE id = :id",
+    )
+    suspend fun updateMeta(id: Long, name: String, apiUrl: String, enabled: Boolean, sortOrder: Int)
+
+    @Query("UPDATE sources SET enabled = :enabled WHERE id = :id")
+    suspend fun setEnabled(id: Long, enabled: Boolean)
+
+    @Query(
+        "UPDATE sources SET health = :health, latency_ms = :latencyMs, " +
+            "last_checked_at = :checkedAt, fail_count = :failCount WHERE id = :id",
+    )
+    suspend fun updateHealth(id: Long, health: String, latencyMs: Long?, checkedAt: Long, failCount: Int)
+
+    @Query("DELETE FROM sources WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}

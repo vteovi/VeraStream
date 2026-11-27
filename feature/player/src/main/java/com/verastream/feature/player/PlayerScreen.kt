@@ -1,0 +1,425 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
+package com.verastream.feature.player
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.media.AudioManager
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import com.verastream.core.common.formatPlaybackPosition
+import com.verastream.core.ui.component.toDisplayText
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+@androidx.annotation.OptIn(UnstableApi::class)
+@Composable
+fun PlayerScreen(
+    player: ExoPlayer,
+    state: PlayerUiState,
+    onBack: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onNextEpisode: () -> Unit,
+    onSelectEpisode: (Int) -> Unit,
+    onSelectLine: (Int) -> Unit,
+    onSpeedSelected: (Float) -> Unit,
+    onToggleLock: () -> Unit,
+    onControlsChanged: (Boolean) -> Unit,
+    onRetry: () -> Unit,
+) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    val latestState by rememberUpdatedState(state)
+
+    var showEpisodes by remember { mutableStateOf(false) }
+    var showSpeedMenu by remember { mutableStateOf(false) }
+    var seekPreview by remember { mutableLongStateOf(-1L) }
+
+    BackHandler { onBack() }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    useController = false
+                    this.player = player
+                }
+            },
+            update = { view -> view.player = player },
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        if (!state.locked) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onTap = { onControlsChanged(!latestState.controlsVisible) },
+                            onDoubleTap = { onTogglePlay() },
+                        )
+                    }
+                    .pointerInput(Unit) {
+                        var mode = DRAG_NONE
+                        var startX = 0f
+                        var seekTarget = 0L
+                        var accumulated = 0f
+
+                        detectDragGestures(
+                            onDragStart = { offset ->
+                                startX = offset.x
+                                seekTarget = latestState.positionMs
+                                accumulated = 0f
+                                mode = DRAG_NONE
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                if (mode == DRAG_NONE) {
+                                    mode = when {
+                                        abs(dragAmount.x) > abs(dragAmount.y) -> DRAG_SEEK
+                                        startX < size.width / 2f -> DRAG_BRIGHTNESS
+                                        else -> DRAG_VOLUME
+                                    }
+                                }
+                                when (mode) {
+                                    DRAG_SEEK -> {
+                                        val delta = (dragAmount.x / size.width * SEEK_SPAN_MS).toLong()
+                                        val max = latestState.durationMs.coerceAtLeast(0L)
+                                        seekTarget = (seekTarget + delta).coerceIn(0L, max)
+                                        seekPreview = seekTarget
+                                    }
+
+                                    DRAG_BRIGHTNESS, DRAG_VOLUME -> {
+                                        accumulated += dragAmount.y
+                                        if (abs(accumulated) >= size.height / 24f) {
+                                            val delta = -accumulated / size.height
+                                            if (mode == DRAG_BRIGHTNESS) {
+                                                adjustBrightness(activity, delta)
+                                            } else {
+                                                adjustVolume(context, delta)
+                                            }
+                                            accumulated = 0f
+                                        }
+                                    }
+                                }
+                            },
+                            onDragEnd = {
+                                if (mode == DRAG_SEEK) {
+                                    onSeek(seekTarget)
+                                    onControlsChanged(true)
+                                }
+                                mode = DRAG_NONE
+                                seekPreview = -1L
+                            },
+                            onDragCancel = {
+                                mode = DRAG_NONE
+                                seekPreview = -1L
+                            },
+                        )
+                    },
+            )
+        }
+
+        AnimatedVisibility(
+            visible = state.controlsVisible && !state.locked,
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            Box(Modifier.fillMaxSize().background(Color(0x73000000))) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = Color.White)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = state.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = listOfNotNull(state.line?.name, state.episode?.name).joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.7f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconButton(onClick = onToggleLock) {
+                        Icon(Icons.Outlined.LockOpen, contentDescription = "锁定", tint = Color.White)
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                ) {
+                    val duration = state.durationMs.coerceAtLeast(1L)
+                    val position = (if (seekPreview >= 0L) seekPreview else state.positionMs)
+                        .coerceIn(0L, duration)
+                    Text(
+                        text = if (seekPreview >= 0L) {
+                            "${formatPlaybackPosition(position)} / ${formatPlaybackPosition(duration)}"
+                        } else {
+                            ""
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                    )
+                    Slider(
+                        value = position.toFloat(),
+                        onValueChange = { onSeek(it.toLong()) },
+                        valueRange = 0f..duration.toFloat(),
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onTogglePlay) {
+                            Icon(
+                                imageVector = if (state.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = "播放/暂停",
+                                tint = Color.White,
+                            )
+                        }
+                        IconButton(onClick = onNextEpisode, enabled = state.hasNextEpisode) {
+                            Icon(
+                                imageVector = Icons.Filled.SkipNext,
+                                contentDescription = "下一集",
+                                tint = if (state.hasNextEpisode) Color.White else Color.Gray,
+                            )
+                        }
+                        Text(
+                            text = "${formatPlaybackPosition(state.positionMs)} / ${formatPlaybackPosition(state.durationMs)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.8f),
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Box {
+                            TextButton(onClick = { showSpeedMenu = true }) {
+                                Text("${state.speed}x", color = Color.White)
+                            }
+                            DropdownMenu(
+                                expanded = showSpeedMenu,
+                                onDismissRequest = { showSpeedMenu = false },
+                            ) {
+                                SPEEDS.forEach { speed ->
+                                    DropdownMenuItem(
+                                        text = { Text("${speed}x") },
+                                        onClick = {
+                                            onSpeedSelected(speed)
+                                            showSpeedMenu = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        TextButton(onClick = { showEpisodes = true }) {
+                            Text("选集", color = Color.White)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (state.locked) {
+            IconButton(
+                onClick = onToggleLock,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(8.dp)
+                    .background(Color(0x66000000)),
+            ) {
+                Icon(Icons.Filled.Lock, contentDescription = "解锁", tint = Color.White)
+            }
+        }
+
+        if (state.loading || state.buffering) {
+            CircularProgressIndicator(
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
+
+        val error = state.error
+        if (error != null) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = error.toDisplayText(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = onRetry) { Text("重试") }
+                    OutlinedButton(onClick = onBack) { Text("返回") }
+                }
+            }
+        }
+    }
+
+    if (showEpisodes) {
+        ModalBottomSheet(onDismissRequest = { showEpisodes = false }) {
+            Column(Modifier.padding(16.dp)) {
+                val detail = state.detail
+                if (detail != null && detail.lines.size > 1) {
+                    Text("播放线路", style = MaterialTheme.typography.titleSmall)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(detail.lines.indices.toList()) { index ->
+                            FilterChip(
+                                selected = index == state.lineIndex,
+                                onClick = { onSelectLine(index) },
+                                label = { Text(detail.lines[index].name) },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(
+                    text = "选集",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+                val episodes = state.line?.episodes.orEmpty()
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(4),
+                    modifier = Modifier.heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(episodes, key = { it.index }) { episode ->
+                        OutlinedButton(
+                            onClick = {
+                                onSelectEpisode(episode.index - 1)
+                                showEpisodes = false
+                            },
+                            enabled = episode.playable,
+                        ) {
+                            Text(
+                                text = episode.name,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private const val SEEK_SPAN_MS = 90_000f
+
+private const val DRAG_NONE = 0
+private const val DRAG_SEEK = 1
+private const val DRAG_BRIGHTNESS = 2
+private const val DRAG_VOLUME = 3
+
+private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+
+private fun Context.findActivity(): Activity? {
+    var ctx = this
+    while (ctx is ContextWrapper) {
+        if (ctx is Activity) return ctx
+        ctx = ctx.baseContext
+    }
+    return null
+}
+
+private fun adjustBrightness(activity: Activity?, delta: Float) {
+    val window = activity?.window ?: return
+    val attributes = window.attributes
+    val current = if (attributes.screenBrightness < 0f) 0.5f else attributes.screenBrightness
+    attributes.screenBrightness = (current + delta).coerceIn(0.02f, 1f)
+    window.attributes = attributes
+}
+
+private fun adjustVolume(context: Context, delta: Float) {
+    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+    val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+    val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+    val target = (current + delta * max).roundToInt().coerceIn(0, max)
+    if (target != current) {
+        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+    }
+}

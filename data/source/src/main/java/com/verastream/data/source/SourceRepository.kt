@@ -1,0 +1,210 @@
+package com.verastream.data.source
+
+import com.verastream.core.common.AppDispatchers
+import com.verastream.core.common.AppResult
+import com.verastream.core.common.normalizeApiUrl
+import com.verastream.core.database.dao.CategoryDao
+import com.verastream.core.database.dao.SourceDao
+import com.verastream.core.database.entity.SourceEntity
+import com.verastream.core.database.toEntity
+import com.verastream.core.database.toModel
+import com.verastream.core.datastore.SettingsRepository
+import com.verastream.core.model.DataError
+import com.verastream.core.model.Source
+import com.verastream.core.model.SourceHealth
+import com.verastream.core.model.SubscriptionParseResult
+import com.verastream.data.source.maccms.MacCmsClient
+import com.verastream.data.source.maccms.MacCmsUrl
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+
+/** 源的增删改查、健康检查与订阅导入。 */
+@Singleton
+class SourceRepository @Inject constructor(
+    private val sourceDao: SourceDao,
+    private val categoryDao: CategoryDao,
+    private val client: MacCmsClient,
+    private val settingsRepository: SettingsRepository,
+    private val subscriptionParser: SubscriptionParser,
+    private val dispatchers: AppDispatchers,
+) {
+
+    fun observeSources(): Flow<List<Source>> =
+        sourceDao.observeAll().map { entities -> entities.map { it.toModel() } }
+
+    suspend fun getSource(id: Long): Source? = withContext(dispatchers.io) {
+        sourceDao.getById(id)?.toModel()
+    }
+
+    suspend fun addSource(
+        name: String,
+        apiUrl: String,
+        subscriptionName: String? = null,
+    ): AppResult<Source> = withContext(dispatchers.io) {
+        val normalized = normalizeApiUrl(apiUrl)
+        when {
+            normalized.isBlank() || !(normalized.startsWith("http://") || normalized.startsWith("https://")) ->
+                AppResult.Failure(DataError.Parse("接口地址需要以 http:// 或 https:// 开头"))
+
+            sourceDao.getByApiUrl(normalized) != null ->
+                AppResult.Failure(DataError.Parse("该接口已经添加过了"))
+
+            else -> {
+                val id = sourceDao.insert(
+                    SourceEntity(
+                        name = name.trim().ifBlank { displayNameOf(normalized) },
+                        apiUrl = normalized,
+                        subscriptionName = subscriptionName,
+                        createdAt = System.currentTimeMillis(),
+                    ),
+                )
+                val inserted = sourceDao.getById(id)
+                if (inserted == null) {
+                    AppResult.Failure(DataError.Unknown("保存源失败"))
+                } else {
+                    AppResult.Success(checkHealth(inserted.toModel()))
+                }
+            }
+        }
+    }
+
+    suspend fun updateSource(source: Source, newApiUrl: String = source.apiUrl): AppResult<Source> =
+        withContext(dispatchers.io) {
+            val normalized = normalizeApiUrl(newApiUrl)
+            if (normalized.isBlank()) return@withContext AppResult.Failure(DataError.Parse("接口地址不能为空"))
+            val conflict = sourceDao.getByApiUrl(normalized)
+            if (conflict != null && conflict.id != source.id) {
+                return@withContext AppResult.Failure(DataError.Parse("该接口已经添加过了"))
+            }
+            sourceDao.updateMeta(
+                id = source.id,
+                name = source.name.trim().ifBlank { displayNameOf(normalized) },
+                apiUrl = normalized,
+                enabled = source.enabled,
+                sortOrder = source.sortOrder,
+            )
+            categoryDao.deleteBySource(source.id)
+            val updated = sourceDao.getById(source.id)?.toModel()
+                ?: return@withContext AppResult.Failure(DataError.Unknown("源不存在"))
+            AppResult.Success(updated)
+        }
+
+    suspend fun setEnabled(id: Long, enabled: Boolean) = withContext(dispatchers.io) {
+        sourceDao.setEnabled(id, enabled)
+    }
+
+    suspend fun deleteSource(id: Long) = withContext(dispatchers.io) {
+        categoryDao.deleteBySource(id)
+        sourceDao.deleteById(id)
+    }
+
+    /** 探测一次 `ac=list`，成功记延迟，失败累计失败次数，连续 3 次置为不可用。 */
+    suspend fun checkHealth(source: Source): Source = withContext(dispatchers.io) {
+        val settings = settingsRepository.current()
+        val startedAt = System.currentTimeMillis()
+        val result = client.fetch(source, MacCmsUrl.classes(source.apiUrl), settings)
+        val latency = System.currentTimeMillis() - startedAt
+        val now = System.currentTimeMillis()
+
+        when (result) {
+            is AppResult.Success -> {
+                sourceDao.updateHealth(source.id, SourceHealth.OK.name, latency, now, 0)
+                source.copy(health = SourceHealth.OK, latencyMs = latency, lastCheckedAt = now, failCount = 0)
+            }
+
+            is AppResult.Failure -> {
+                val failCount = source.failCount + 1
+                val health = if (failCount >= DEAD_THRESHOLD) SourceHealth.DEAD else SourceHealth.DEGRADED
+                sourceDao.updateHealth(source.id, health.name, source.latencyMs, now, failCount)
+                source.copy(health = health, lastCheckedAt = now, failCount = failCount)
+            }
+        }
+    }
+
+    /** 并发上限 3 体检全部源，用于源管理页的"全部检测"。 */
+    suspend fun checkAll(): List<Source> = withContext(dispatchers.io) {
+        val sources = sourceDao.getAll().map { it.toModel() }
+        coroutineScope {
+            sources
+                .chunked(HEALTH_CHECK_CONCURRENCY)
+                .flatMap { chunk ->
+                    chunk.map { source -> async { checkHealth(source) } }.awaitAll()
+                }
+        }
+    }
+
+    /** 聚合请求的成败回写健康状态。 */
+    suspend fun recordOutcome(source: Source, success: Boolean, latencyMs: Long? = null) =
+        withContext(dispatchers.io) {
+            val now = System.currentTimeMillis()
+            if (success) {
+                sourceDao.updateHealth(source.id, SourceHealth.OK.name, latencyMs, now, 0)
+            } else {
+                val failCount = source.failCount + 1
+                val health = if (failCount >= DEAD_THRESHOLD) SourceHealth.DEAD else SourceHealth.DEGRADED
+                sourceDao.updateHealth(source.id, health.name, source.latencyMs, now, failCount)
+            }
+        }
+
+    suspend fun importSubscription(
+        raw: String,
+        subscriptionName: String? = null,
+    ): AppResult<ImportSummary> = withContext(dispatchers.io) {
+        when (val parsed = subscriptionParser.parse(raw)) {
+            is AppResult.Failure -> parsed
+            is AppResult.Success -> {
+                var added = 0
+                var updated = 0
+                val skipped = parsed.value.skipped.toMutableList()
+                val now = System.currentTimeMillis()
+
+                parsed.value.entries.forEach { entry ->
+                    val normalized = normalizeApiUrl(entry.api)
+                    if (normalized.isBlank()) {
+                        skipped += SubscriptionParseResult.SkippedEntry(entry.name, "接口地址为空")
+                        return@forEach
+                    }
+                    val existing = sourceDao.getByApiUrl(normalized)
+                    if (existing == null) {
+                        sourceDao.insert(
+                            SourceEntity(
+                                name = entry.name.trim().ifBlank { displayNameOf(normalized) },
+                                apiUrl = normalized,
+                                enabled = entry.enabled,
+                                subscriptionName = subscriptionName,
+                                createdAt = now,
+                            ),
+                        )
+                        added++
+                    } else {
+                        sourceDao.updateMeta(
+                            id = existing.id,
+                            name = entry.name.trim().ifBlank { existing.name },
+                            apiUrl = normalized,
+                            enabled = entry.enabled,
+                            sortOrder = existing.sortOrder,
+                        )
+                        updated++
+                    }
+                }
+                AppResult.Success(ImportSummary(added = added, updated = updated, skipped = skipped))
+            }
+        }
+    }
+
+    private fun displayNameOf(apiUrl: String): String {
+        val host = apiUrl.substringAfter("://").substringBefore('/').substringBefore('?')
+        return host.removePrefix("www.").ifBlank { "未命名源" }
+    }
+
+    private companion object {
+        const val DEAD_THRESHOLD = 3
+        const val HEALTH_CHECK_CONCURRENCY = 3
+    }
+}

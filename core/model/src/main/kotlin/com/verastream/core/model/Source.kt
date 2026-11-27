@@ -16,6 +16,7 @@ data class Source(
     val health: SourceHealth = SourceHealth.UNKNOWN,
     val latencyMs: Long? = null,
     val lastCheckedAt: Long? = null,
+    val failCount: Int = 0,
 )
 
 enum class SourceHealth {

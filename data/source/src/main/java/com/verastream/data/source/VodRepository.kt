@@ -1,0 +1,301 @@
+package com.verastream.data.source
+
+import com.verastream.core.common.AppDispatchers
+import com.verastream.core.common.AppResult
+import com.verastream.core.common.originOf
+import com.verastream.core.database.dao.CategoryDao
+import com.verastream.core.database.dao.SourceDao
+import com.verastream.core.database.toEntity
+import com.verastream.core.database.toModel
+import com.verastream.core.datastore.AppSettings
+import com.verastream.core.datastore.SettingsRepository
+import com.verastream.core.model.Category
+import com.verastream.core.model.DataError
+import com.verastream.core.model.Episode
+import com.verastream.core.model.PlayLine
+import com.verastream.core.model.PlaybackTarget
+import com.verastream.core.model.SearchGroup
+import com.verastream.core.model.Source
+import com.verastream.core.model.VodDetail
+import com.verastream.core.model.VodPage
+import com.verastream.data.source.maccms.MacCmsClient
+import com.verastream.data.source.maccms.MacCmsPage
+import com.verastream.data.source.maccms.MacCmsPlayUrlParser
+import com.verastream.data.source.maccms.MacCmsUrl
+import com.verastream.data.source.maccms.cleanDescription
+import com.verastream.data.source.maccms.toSummary
+import com.verastream.data.source.maccms.toVodPage
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+
+/** 播放目标解析结果，供播放器直接使用。 */
+data class ResolvedPlayback(
+    val detail: VodDetail,
+    val lineIndex: Int,
+    val episodeIndex: Int,
+) {
+    val line: PlayLine? get() = detail.lines.getOrNull(lineIndex)
+    val episode: Episode? get() = line?.episodes?.getOrNull(episodeIndex)
+}
+
+/** 首页聚合、分类浏览、聚合搜索、详情。 */
+@Singleton
+class VodRepository @Inject constructor(
+    private val sourceDao: SourceDao,
+    private val categoryDao: CategoryDao,
+    private val client: MacCmsClient,
+    private val sourceRepository: SourceRepository,
+    private val settingsRepository: SettingsRepository,
+    private val dispatchers: AppDispatchers,
+) {
+
+    /** 首页：并发拉取所有可用源的第一页最新，单源失败不影响其他源。 */
+    suspend fun homeFeed(limitPerSource: Int = 12): List<SourceFeed> = coroutineScope {
+        val sources = withContext(dispatchers.io) { sourceDao.getUsable() }
+        val settings = settingsRepository.current()
+        sources.map { entity ->
+            async(dispatchers.io) {
+                val source = entity.toModel()
+                val startedAt = System.currentTimeMillis()
+                val result = fetchListPage(source, settings, typeId = null, page = 1)
+                when (result) {
+                    is AppResult.Success -> {
+                        sourceRepository.recordOutcome(source, true, System.currentTimeMillis() - startedAt)
+                        SourceFeed(source = source, items = result.value.vods.take(limitPerSource).map { it.toSummary(source) })
+                    }
+
+                    is AppResult.Failure -> {
+                        sourceRepository.recordOutcome(source, false)
+                        SourceFeed(source = source, error = result.error)
+                    }
+                }
+            }
+        }.awaitAll()
+    }
+
+    /** 分类树，带 24 小时缓存；网络失败时回退到旧缓存。 */
+    suspend fun categories(sourceId: Long, forceRefresh: Boolean = false): AppResult<List<Category>> =
+        withContext(dispatchers.io) {
+            val cached = categoryDao.getBySource(sourceId)
+            val cachedAt = categoryDao.latestCachedAt(sourceId) ?: 0L
+            val isFresh = System.currentTimeMillis() - cachedAt < CATEGORY_TTL_MS
+            if (!forceRefresh && cached.isNotEmpty() && isFresh) {
+                return@withContext AppResult.Success(cached.map { it.toModel() })
+            }
+
+            val source = sourceDao.getById(sourceId)?.toModel()
+                ?: return@withContext AppResult.Failure(DataError.Unknown("源不存在"))
+            val result = client.fetch(source, MacCmsUrl.classes(source.apiUrl), settingsRepository.current())
+            when (result) {
+                is AppResult.Success -> {
+                    val now = System.currentTimeMillis()
+                    val entities = result.value.classes.mapIndexed { index, item ->
+                        Category(
+                            sourceId = sourceId,
+                            typeId = item.typeId,
+                            name = item.name,
+                            parentId = item.parentId,
+                            sortOrder = index,
+                        ).toEntity(now)
+                    }
+                    if (entities.isNotEmpty()) categoryDao.replaceForSource(sourceId, entities)
+                    AppResult.Success(entities.map { it.toModel() })
+                }
+
+                is AppResult.Failure ->
+                    if (cached.isNotEmpty()) AppResult.Success(cached.map { it.toModel() }) else result
+            }
+        }
+
+    suspend fun browse(
+        sourceId: Long,
+        typeId: String?,
+        page: Int = 1,
+        year: String? = null,
+        area: String? = null,
+        order: String? = null,
+    ): AppResult<VodPage> = withContext(dispatchers.io) {
+        val source = sourceDao.getById(sourceId)?.toModel()
+            ?: return@withContext AppResult.Failure(DataError.Unknown("源不存在"))
+        val result = fetchListPage(source, settingsRepository.current(), typeId, page, year, area, order)
+        when (result) {
+            is AppResult.Success -> {
+                sourceRepository.recordOutcome(source, true)
+                AppResult.Success(result.value.toVodPage(source))
+            }
+
+            is AppResult.Failure -> {
+                sourceRepository.recordOutcome(source, false)
+                result
+            }
+        }
+    }
+
+    suspend fun detail(sourceId: Long, vodId: String): AppResult<VodDetail> = withContext(dispatchers.io) {
+        val source = sourceDao.getById(sourceId)?.toModel()
+            ?: return@withContext AppResult.Failure(DataError.Unknown("源不存在"))
+        val result = client.fetch(
+            source = source,
+            url = MacCmsUrl.detail(source.apiUrl, vodId),
+            settings = settingsRepository.current(),
+        )
+        when (result) {
+            is AppResult.Success -> {
+                val vod = result.value.vods.firstOrNull()
+                    ?: return@withContext AppResult.Failure(DataError.Empty("该源没有返回影片详情"))
+                sourceRepository.recordOutcome(source, true)
+                AppResult.Success(
+                    VodDetail(
+                        summary = vod.toSummary(source),
+                        director = vod.director,
+                        actors = vod.actor,
+                        content = cleanDescription(vod.content),
+                        lines = MacCmsPlayUrlParser.parse(
+                            playFrom = vod.playFrom,
+                            playUrl = vod.playUrl,
+                            playNote = vod.playNote,
+                            origin = originOf(source.apiUrl),
+                        ),
+                    ),
+                )
+            }
+
+            is AppResult.Failure -> {
+                sourceRepository.recordOutcome(source, false)
+                result
+            }
+        }
+    }
+
+    /** 解析播放目标：拉详情并按线路/分集索引定位，索引越界时回退到第一项。 */
+    suspend fun resolvePlayback(target: PlaybackTarget): AppResult<ResolvedPlayback> =
+        when (val detailResult = detail(target.sourceId, target.vodId)) {
+            is AppResult.Failure -> detailResult
+            is AppResult.Success -> {
+                val detail = detailResult.value
+                if (detail.lines.isEmpty()) {
+                    AppResult.Failure(DataError.Empty("该源没有可播放的线路"))
+                } else {
+                    val lineIndex = target.lineIndex.coerceIn(0, detail.lines.lastIndex)
+                    val episodes = detail.lines[lineIndex].episodes
+                    val episodeIndex = if (episodes.isEmpty()) 0 else target.episodeIndex.coerceIn(0, episodes.lastIndex)
+                    AppResult.Success(ResolvedPlayback(detail, lineIndex, episodeIndex))
+                }
+            }
+        }
+
+    /**
+     * 聚合搜索：每个源独立并发，结果按完成顺序逐个发出，
+     * 单源失败只体现在该组的 `error` 上。
+     */
+    fun search(keyword: String, page: Int = 1): Flow<SearchGroup> = channelFlow {
+        val trimmed = keyword.trim()
+        if (trimmed.isEmpty()) return@channelFlow
+
+        val settings = settingsRepository.current()
+        val sources = withContext(dispatchers.io) { sourceDao.getUsable() }
+            .take(settings.maxSearchSources)
+        val semaphore = Semaphore(SEARCH_CONCURRENCY)
+
+        sources.forEach { entity ->
+            launch(dispatchers.io) {
+                val source = entity.toModel()
+                val group = semaphore.withPermit {
+                    val result = fetchSearchPage(source, settings, trimmed, page)
+                    when (result) {
+                        is AppResult.Success -> {
+                            sourceRepository.recordOutcome(source, true)
+                            SearchGroup(
+                                sourceId = source.id,
+                                sourceName = source.name,
+                                health = source.health,
+                                hits = result.value.vods.map { it.toSummary(source) },
+                                page = result.value.page,
+                                pageCount = result.value.pageCount,
+                            )
+                        }
+
+                        is AppResult.Failure -> {
+                            sourceRepository.recordOutcome(source, false)
+                            SearchGroup(
+                                sourceId = source.id,
+                                sourceName = source.name,
+                                health = source.health,
+                                error = result.error,
+                            )
+                        }
+                    }
+                }
+                send(group)
+            }
+        }
+    }
+
+    private suspend fun fetchListPage(
+        source: Source,
+        settings: AppSettings,
+        typeId: String?,
+        page: Int,
+        year: String? = null,
+        area: String? = null,
+        order: String? = null,
+    ): AppResult<MacCmsPage> {
+        val primary = client.fetch(
+            source = source,
+            url = MacCmsUrl.list(source.apiUrl, typeId, page, year, area, order, detail = true),
+            settings = settings,
+        )
+        return fallbackIfNeeded(primary) {
+            client.fetch(
+                source = source,
+                url = MacCmsUrl.list(source.apiUrl, typeId, page, year, area, order, detail = false),
+                settings = settings,
+            )
+        }
+    }
+
+    private suspend fun fetchSearchPage(
+        source: Source,
+        settings: AppSettings,
+        keyword: String,
+        page: Int,
+    ): AppResult<MacCmsPage> {
+        val primary = client.fetch(
+            source = source,
+            url = MacCmsUrl.search(source.apiUrl, keyword, page, detail = true),
+            settings = settings,
+        )
+        return fallbackIfNeeded(primary) {
+            client.fetch(
+                source = source,
+                url = MacCmsUrl.search(source.apiUrl, keyword, page, detail = false),
+                settings = settings,
+            )
+        }
+    }
+
+    /** 只有结构性失败才降级到 `ac=videolist`，网络类失败直接返回。 */
+    private suspend fun fallbackIfNeeded(
+        primary: AppResult<MacCmsPage>,
+        fallback: suspend () -> AppResult<MacCmsPage>,
+    ): AppResult<MacCmsPage> {
+        if (primary is AppResult.Success) return primary
+        val error = (primary as AppResult.Failure).error
+        if (error is DataError.Network || error is DataError.Timeout) return primary
+        return fallback()
+    }
+
+    private companion object {
+        const val CATEGORY_TTL_MS = 24 * 60 * 60 * 1000L
+        const val SEARCH_CONCURRENCY = 4
+    }
+}
