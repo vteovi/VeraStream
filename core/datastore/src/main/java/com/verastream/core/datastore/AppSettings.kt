@@ -1,7 +1,10 @@
 package com.verastream.core.datastore
 
+import com.verastream.core.model.AccentPalette
+
 /** 应用级设置，默认值即"开箱可用"的配置。 */
 data class AppSettings(
+    val accent: AccentPalette = AccentPalette.BLUE,
     val userAgent: String = DEFAULT_USER_AGENT,
     val referer: String = "",
     val connectTimeoutMs: Long = 15_000L,

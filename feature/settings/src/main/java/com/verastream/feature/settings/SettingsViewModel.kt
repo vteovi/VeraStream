@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.verastream.core.datastore.AppSettings
 import com.verastream.core.datastore.SettingsRepository
+import com.verastream.core.model.AccentPalette
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.SharingStarted
@@ -21,6 +22,10 @@ class SettingsViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = AppSettings(),
     )
+
+    fun setAccent(palette: AccentPalette) {
+        viewModelScope.launch { settingsRepository.setAccent(palette) }
+    }
 
     fun setUserAgent(value: String) {
         viewModelScope.launch { settingsRepository.setUserAgent(value) }

@@ -19,6 +19,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import com.verastream.core.model.PlaybackTarget
+import com.verastream.core.datastore.AppSettings
+import com.verastream.core.datastore.SettingsRepository
 import com.verastream.core.ui.theme.VeraStreamTheme
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -34,6 +36,9 @@ class PlayerActivity : FragmentActivity() {
 
     @Inject
     lateinit var engine: PlaybackEngine
+
+    @Inject
+    lateinit var settingsRepository: SettingsRepository
 
     private var pipParams: PictureInPictureParams? = null
 
@@ -66,7 +71,8 @@ class PlayerActivity : FragmentActivity() {
         updatePipParams()
 
         setContent {
-            VeraStreamTheme {
+            val settings by settingsRepository.flow.collectAsStateWithLifecycle(initialValue = AppSettings())
+            VeraStreamTheme(accent = settings.accent) {
                 val state by engine.controller.state.collectAsStateWithLifecycle()
                 PlayerScreen(
                     player = engine.controller.currentPlayer ?: engine.localPlayer,

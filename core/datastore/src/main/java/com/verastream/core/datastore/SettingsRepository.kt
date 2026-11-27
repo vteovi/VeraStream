@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.verastream.core.model.AccentPalette
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
 import javax.inject.Inject
@@ -27,6 +28,7 @@ class SettingsRepository @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
     private object Keys {
+        val accent = stringPreferencesKey("accent_palette")
         val userAgent = stringPreferencesKey("user_agent")
         val referer = stringPreferencesKey("referer")
         val connectTimeout = longPreferencesKey("connect_timeout_ms")
@@ -43,6 +45,9 @@ class SettingsRepository @Inject constructor(
         .map { prefs ->
             val defaults = AppSettings()
             AppSettings(
+                accent = prefs[Keys.accent]
+                    ?.let { name -> AccentPalette.entries.firstOrNull { it.name == name } }
+                    ?: defaults.accent,
                 userAgent = prefs[Keys.userAgent] ?: defaults.userAgent,
                 referer = prefs[Keys.referer] ?: defaults.referer,
                 connectTimeoutMs = prefs[Keys.connectTimeout] ?: defaults.connectTimeoutMs,
@@ -54,6 +59,8 @@ class SettingsRepository @Inject constructor(
         }
 
     suspend fun current(): AppSettings = flow.first()
+
+    suspend fun setAccent(value: AccentPalette) = edit { it[Keys.accent] = value.name }
 
     suspend fun setUserAgent(value: String) = edit { it[Keys.userAgent] = value.trim() }
 
