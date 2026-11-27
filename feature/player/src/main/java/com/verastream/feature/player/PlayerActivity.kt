@@ -1,8 +1,10 @@
 package com.verastream.feature.player
 
+import android.Manifest
 import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -11,109 +13,89 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
-import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.verastream.core.model.PlaybackTarget
 import com.verastream.core.ui.theme.VeraStreamTheme
-import com.verastream.data.library.HistoryRepository
-import com.verastream.data.source.SourceRepository
-import com.verastream.data.source.VodRepository
-import com.verastream.core.datastore.SettingsRepository
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlin.math.roundToInt
-import okhttp3.OkHttpClient
 
+/**
+ * 播放界面：只负责展示与交互，播放器本体由 [PlaybackEngine] 持有，
+ * 因此退到后台后播放不会中断，回到界面时状态自动接续。
+ */
 @AndroidEntryPoint
 class PlayerActivity : ComponentActivity() {
 
     @Inject
-    lateinit var vodRepository: VodRepository
+    lateinit var engine: PlaybackEngine
 
-    @Inject
-    lateinit var historyRepository: HistoryRepository
-
-    @Inject
-    lateinit var sourceRepository: SourceRepository
-
-    @Inject
-    lateinit var settingsRepository: SettingsRepository
-
-    @Inject
-    lateinit var okHttpClient: OkHttpClient
-
-    private val headerInjector = HeaderInjector()
-    private lateinit var player: ExoPlayer
-    private lateinit var controller: PlayerController
     private var pipParams: PictureInPictureParams? = null
+
+    private val pipListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) = updatePipParams()
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) = updatePipParams()
+    }
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        requestNotificationPermission()
 
         val target = readTarget(intent)
-        if (target == null) {
+        if (target != null) {
+            engine.start(target)
+        } else if (!engine.hasPlayback) {
+            // 不是从列表进入，也没有正在播放的内容（例如通知被清理后重开）
             finish()
             return
         }
+        PlaybackService.start(this)
 
-        val httpClient = okHttpClient.newBuilder().addInterceptor(headerInjector).build()
-        val dataSourceFactory = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(httpClient))
-        player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
-            .build()
-        player.addListener(object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) = updatePipParams()
-
-            override fun onVideoSizeChanged(videoSize: VideoSize) = updatePipParams()
-        })
-
-        controller = PlayerController(
-            context = this,
-            scope = lifecycleScope,
-            vodRepository = vodRepository,
-            historyRepository = historyRepository,
-            sourceRepository = sourceRepository,
-            settingsRepository = settingsRepository,
-            headerInjector = headerInjector,
-        )
-        controller.attach(player)
-        controller.load(target)
+        engine.player.addListener(pipListener)
+        updatePipParams()
 
         setContent {
             VeraStreamTheme {
-                val state by controller.state.collectAsStateWithLifecycle()
+                val state by engine.controller.state.collectAsStateWithLifecycle()
                 PlayerScreen(
-                    player = player,
+                    player = engine.player,
                     state = state,
                     onBack = { finish() },
-                    onTogglePlay = controller::togglePlay,
-                    onSeek = controller::seekTo,
-                    onNextEpisode = controller::playNextEpisode,
-                    onSelectEpisode = controller::selectEpisode,
-                    onSelectLine = controller::selectLine,
-                    onSpeedSelected = controller::setSpeed,
-                    onToggleLock = controller::toggleLock,
-                    onControlsChanged = controller::setControlsVisible,
-                    onRetry = { controller.load(target) },
+                    onTogglePlay = engine.controller::togglePlay,
+                    onSeek = engine.controller::seekTo,
+                    onNextEpisode = engine.controller::playNextEpisode,
+                    onSelectEpisode = engine.controller::selectEpisode,
+                    onSelectLine = engine.controller::selectLine,
+                    onSpeedSelected = engine.controller::setSpeed,
+                    onToggleLock = engine.controller::toggleLock,
+                    onControlsChanged = engine.controller::setControlsVisible,
+                    onRetry = engine.controller::retry,
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // singleTop 复用实例时，可能带来新的播放目标
+        readTarget(intent)?.let(engine::start)
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         // Android 12+ 由 setAutoEnterEnabled 接管，这里只处理旧版本
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return
-        if (isInPictureInPictureMode || !player.isPlaying) return
+        if (isInPictureInPictureMode || !engine.player.isPlaying) return
         enterPip()
     }
 
@@ -122,7 +104,7 @@ class PlayerActivity : ComponentActivity() {
         newConfig: Configuration,
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        if (::controller.isInitialized) controller.setPip(isInPictureInPictureMode)
+        engine.controller.setPip(isInPictureInPictureMode)
         updatePipParams()
     }
 
@@ -135,7 +117,8 @@ class PlayerActivity : ComponentActivity() {
 
     /** 同步画中画参数：宽高比跟随视频尺寸，Android 12+ 播放时允许按 Home 自动进入。 */
     private fun updatePipParams() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !::player.isInitialized) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val player = engine.player
         val builder = PictureInPictureParams.Builder()
         buildAspectRatio()?.let(builder::setAspectRatio)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -148,21 +131,30 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun buildAspectRatio(): Rational? {
-        val size = player.videoSize
+        val size = engine.player.videoSize
         if (size.width <= 0 || size.height <= 0) return null
         val ratio = (size.width.toFloat() * size.pixelWidthHeightRatio / size.height)
             .coerceIn(1f / MAX_PIP_ASPECT, MAX_PIP_ASPECT)
         return Rational((ratio * 1000).roundToInt(), 1000)
     }
 
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
     override fun onStop() {
         super.onStop()
-        controller.saveProgress()
+        engine.saveProgress()
     }
 
     override fun onDestroy() {
-        controller.release()
-        player.release()
+        engine.player.removeListener(pipListener)
+        if (isFinishing && !isChangingConfigurations) {
+            // 用户真正关闭播放界面（含画中画关闭按钮）时才停止播放
+            engine.stopPlayback()
+        }
         super.onDestroy()
     }
 
@@ -202,6 +194,12 @@ class PlayerActivity : ComponentActivity() {
                 putExtra(EXTRA_LINE_INDEX, target.lineIndex)
                 putExtra(EXTRA_EPISODE_INDEX, target.episodeIndex)
                 putExtra(EXTRA_POSITION, target.positionMs)
+            }
+
+        /** 从通知栏返回播放界面：不带目标，直接恢复引擎里正在播放的内容。 */
+        fun createResumeIntent(context: Context): Intent =
+            Intent(context, PlayerActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
             }
     }
 }

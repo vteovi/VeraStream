@@ -1,8 +1,9 @@
 package com.verastream.feature.player
 
-import android.content.Context
+import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -30,11 +31,10 @@ import kotlinx.coroutines.launch
 
 /**
  * 播放器控制逻辑：解析播放地址、切换线路/分集、保存进度。
- * 不持有 Activity，只有 ExoPlayer 与仓库依赖，便于单测时替换。
+ * 由 [PlaybackEngine] 持有，跟随进程生命周期存活，不依赖任何 Activity。
  */
 @OptIn(UnstableApi::class)
 class PlayerController(
-    private val context: Context,
     private val scope: CoroutineScope,
     private val vodRepository: VodRepository,
     private val historyRepository: HistoryRepository,
@@ -50,6 +50,7 @@ class PlayerController(
     private var settings: AppSettings = AppSettings()
     private var progressJob: Job? = null
     private var lastSavedAt = 0L
+    private var lastTarget: PlaybackTarget? = null
 
     fun attach(exoPlayer: ExoPlayer) {
         player = exoPlayer
@@ -83,6 +84,7 @@ class PlayerController(
     }
 
     fun load(target: PlaybackTarget) {
+        lastTarget = target
         scope.launch {
             settings = settingsRepository.current()
             _state.update {
@@ -115,6 +117,20 @@ class PlayerController(
                 }
             }
         }
+    }
+
+    /** 重试上一次的播放请求。 */
+    fun retry() {
+        lastTarget?.let(::load)
+    }
+
+    /** 用户主动结束播放：停播、清空媒体与状态，便于下次重新进入。 */
+    fun stop() {
+        saveProgress()
+        player?.stop()
+        player?.clearMediaItems()
+        lastTarget = null
+        _state.value = PlayerUiState(loading = false)
     }
 
     fun togglePlay() {
@@ -197,15 +213,10 @@ class PlayerController(
         }
     }
 
-    fun release() {
-        saveProgress()
-        progressJob?.cancel()
-        player = null
-    }
-
     private fun playCurrent(startPositionMs: Long) {
         val player = player ?: return
-        val episode = _state.value.episode ?: run {
+        val state = _state.value
+        val episode = state.episode ?: run {
             _state.update { it.copy(loading = false, error = DataError.Empty("该线路没有可播放的分集")) }
             return
         }
@@ -214,9 +225,16 @@ class PlayerController(
             return
         }
         _state.update { it.copy(loading = true, error = null, buffering = true) }
+        // 标题/副标题/封面会展示在系统媒体通知与锁屏上
+        val metadata = MediaMetadata.Builder()
+            .setTitle(state.title.ifBlank { "正在播放" })
+            .setArtist(listOfNotNull(state.line?.name, state.episode?.name).joinToString(" · "))
+            .apply { state.detail?.summary?.pic?.takeIf { it.isNotBlank() }?.let { setArtworkUri(Uri.parse(it)) } }
+            .build()
         val mediaItem = MediaItem.Builder()
             .setUri(episode.url)
-            .setMediaId("${_state.value.lineIndex}-${_state.value.episodeIndex}")
+            .setMediaId("${state.lineIndex}-${state.episodeIndex}")
+            .setMediaMetadata(metadata)
             .build()
         player.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
         player.prepare()
@@ -241,7 +259,7 @@ class PlayerController(
         progressJob = scope.launch {
             while (isActive) {
                 val ep = player
-                if (ep != null) {
+                if (ep != null && ep.mediaItemCount > 0) {
                     val position = ep.currentPosition
                     val duration = ep.duration.takeIf { it > 0L } ?: 0L
                     _state.update { it.copy(positionMs = position, durationMs = duration) }
