@@ -163,6 +163,12 @@ class PlayerController(
         _state.update { it.copy(controlsVisible = visible) }
     }
 
+    /** 进入/退出画中画：画中画下隐藏自绘控件，退出后恢复。 */
+    fun setPip(inPip: Boolean) {
+        _state.update { it.copy(inPip = inPip, controlsVisible = !inPip) }
+        if (inPip) saveProgress()
+    }
+
     fun saveProgress() {
         val state = _state.value
         val detail = state.detail ?: return

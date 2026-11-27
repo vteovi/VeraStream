@@ -22,6 +22,8 @@ data class PlayerUiState(
     val speed: Float = 1f,
     val controlsVisible: Boolean = true,
     val locked: Boolean = false,
+    /** 处于画中画模式，此时不显示任何自绘控件。 */
+    val inPip: Boolean = false,
 ) {
     val line: PlayLine? get() = detail?.lines?.getOrNull(lineIndex)
     val episode: Episode? get() = line?.episodes?.getOrNull(episodeIndex)

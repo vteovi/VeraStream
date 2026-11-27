@@ -113,7 +113,7 @@ fun PlayerScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        if (!state.locked) {
+        if (!state.locked && !state.inPip) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -185,7 +185,7 @@ fun PlayerScreen(
         }
 
         AnimatedVisibility(
-            visible = state.controlsVisible && !state.locked,
+            visible = state.controlsVisible && !state.locked && !state.inPip,
             enter = fadeIn(),
             exit = fadeOut(),
         ) {
@@ -296,7 +296,7 @@ fun PlayerScreen(
             }
         }
 
-        if (state.locked) {
+        if (state.locked && !state.inPip) {
             IconButton(
                 onClick = onToggleLock,
                 modifier = Modifier
