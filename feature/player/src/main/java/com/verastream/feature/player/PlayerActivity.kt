@@ -118,25 +118,30 @@ class PlayerActivity : FragmentActivity() {
 
     private fun enterPip() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        updatePipParams()
-        val params = pipParams ?: return
-        enterPictureInPictureMode(params)
+        // 个别 ROM 对画中画参数校验更严，失败时放弃画中画即可，不能影响播放
+        runCatching {
+            updatePipParams()
+            val params = pipParams ?: return
+            enterPictureInPictureMode(params)
+        }
     }
 
     /** 同步画中画参数：宽高比跟随视频尺寸，Android 12+ 播放时允许按 Home 自动进入。 */
     private fun updatePipParams() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val player = engine.localPlayer
-        val casting = engine.controller.state.value.casting
-        val builder = PictureInPictureParams.Builder()
-        buildAspectRatio()?.let(builder::setAspectRatio)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setAutoEnterEnabled(player.isPlaying && !casting)
-            builder.setSeamlessResizeEnabled(true)
+        runCatching {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            val player = engine.localPlayer
+            val casting = engine.controller.state.value.casting
+            val builder = PictureInPictureParams.Builder()
+            buildAspectRatio()?.let(builder::setAspectRatio)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                builder.setAutoEnterEnabled(player.isPlaying && !casting)
+                builder.setSeamlessResizeEnabled(true)
+            }
+            val params = builder.build()
+            pipParams = params
+            setPictureInPictureParams(params)
         }
-        val params = builder.build()
-        pipParams = params
-        setPictureInPictureParams(params)
     }
 
     private fun buildAspectRatio(): Rational? {

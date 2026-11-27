@@ -14,6 +14,8 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.SessionManagerListener
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
 import com.verastream.core.datastore.SettingsRepository
 import com.verastream.core.model.PlaybackTarget
 import com.verastream.data.library.HistoryRepository
@@ -67,9 +69,16 @@ class PlaybackEngine @Inject constructor(
         .setHandleAudioBecomingNoisy(true)
         .build()
 
-    /** Cast SDK 未配置或设备不支持时为 null，此时隐藏投屏入口。 */
-    private val castContext: CastContext? =
-        runCatching { CastContext.getSharedInstance(context) }.getOrNull()
+    /**
+     * Cast SDK 初始化。
+     * 国产手机（小米等）通常没有 Google Play 服务，Cast 框架会直接抛异常，
+     * 因此先查 GMS 可用性，任何失败都当作"不支持投屏"，不能让它把播放页带崩。
+     */
+    private val castContext: CastContext? = runCatching {
+        val available = GoogleApiAvailability.getInstance()
+            .isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS
+        if (available) CastContext.getSharedInstance(context) else null
+    }.getOrNull()
 
     private var castPlayer: CastPlayer? = null
 
@@ -106,8 +115,10 @@ class PlaybackEngine @Inject constructor(
     }
 
     init {
-        castContext?.sessionManager
-            ?.addSessionManagerListener(sessionListener, CastSession::class.java)
+        runCatching {
+            castContext?.sessionManager
+                ?.addSessionManagerListener(sessionListener, CastSession::class.java)
+        }
     }
 
     /** 是否还有可恢复的播放内容（从通知栏返回时用）。 */
