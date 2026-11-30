@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.verastream.core.common.AppResult
 import com.verastream.core.model.Source
+import com.verastream.core.model.SourceHealth
 import com.verastream.data.source.ImportSummary
 import com.verastream.data.source.SourceRepository
 import com.verastream.data.source.SubscriptionImporter
@@ -40,9 +41,20 @@ class SourcesViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             sourceRepository.observeSources().collect { sources ->
-                _uiState.update { it.copy(sources = sources) }
+                // 检测后可用的源排前面、不可用的沉底（同状态保持原有顺序）
+                val sorted = sources.sortedWith(
+                    compareBy({ healthRank(it.health) }, { it.sortOrder }),
+                )
+                _uiState.update { it.copy(sources = sorted) }
             }
         }
+    }
+
+    private fun healthRank(health: SourceHealth): Int = when (health) {
+        SourceHealth.OK -> 0
+        SourceHealth.DEGRADED -> 1
+        SourceHealth.UNKNOWN -> 2
+        SourceHealth.DEAD -> 3
     }
 
     fun addSource(name: String, apiUrl: String) {

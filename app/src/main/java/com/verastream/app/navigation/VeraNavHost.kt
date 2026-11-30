@@ -44,6 +44,7 @@ fun VeraNavHost() {
                 onOpenBrowse = { sourceId, name -> navController.navigate(Routes.browse(sourceId, name)) },
                 onOpenSearch = { navController.navigate(Routes.SEARCH) },
                 onOpenSources = { navController.navigate(Routes.SOURCES) },
+                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                 onOpenLibrary = { navController.navigate(Routes.LIBRARY) },
             )
         }
@@ -65,7 +66,6 @@ fun VeraNavHost() {
         composable(Routes.SOURCES) {
             SourcesScreen(
                 onBack = { navController.popBackStack() },
-                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
             )
         }
 

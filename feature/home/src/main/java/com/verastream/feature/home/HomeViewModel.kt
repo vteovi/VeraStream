@@ -39,13 +39,24 @@ class HomeViewModel @Inject constructor(
 
     private var feedJob: Job? = null
 
+    /** 上次拉取内容时的可用源集合指纹，用于检测源增删/启停。 */
+    private var feedSourceKey: String? = null
+
     init {
         viewModelScope.launch {
             sourceRepository.observeSources().collect { sources ->
                 _uiState.update { it.copy(sources = sources) }
+                // 源被增删、启停或改名后，首页内容要跟着换。
+                // 只比对 id+名称+地址+启用状态：拉取过程会更新健康度(latency/failCount)，
+                // 那些字段不能进指纹，否则拉一次自己触发自己，陷入循环刷新。
+                val key = sources.filter { it.enabled }
+                    .joinToString("|") { "${it.id}:${it.name}:${it.apiUrl}" }
+                if (key != feedSourceKey) {
+                    feedSourceKey = key
+                    refresh()
+                }
             }
         }
-        refresh()
     }
 
     fun refresh() {

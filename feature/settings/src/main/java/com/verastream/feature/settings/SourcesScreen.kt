@@ -16,7 +16,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -57,7 +57,6 @@ import com.verastream.core.model.SourceHealth
 @Composable
 fun SourcesScreen(
     onBack: () -> Unit,
-    onOpenSettings: () -> Unit,
     viewModel: SourcesViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -139,12 +138,11 @@ fun SourcesScreen(
                 },
                 actions = {
                     IconButton(onClick = viewModel::checkAll) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "全部检测")
+                        Icon(Icons.Filled.HealthAndSafety, contentDescription = "检测全部")
                     }
                     IconButton(onClick = { showImportDialog = true }) {
                         Icon(Icons.Filled.FileDownload, contentDescription = "导入订阅")
                     }
-                    TextButton(onClick = onOpenSettings) { Text("设置") }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,

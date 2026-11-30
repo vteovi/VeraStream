@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -53,6 +54,7 @@ fun HomeScreen(
     onOpenBrowse: (sourceId: Long, sourceName: String) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSources: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenLibrary: () -> Unit,
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
@@ -70,7 +72,10 @@ fun HomeScreen(
                         Icon(Icons.Filled.Bookmark, contentDescription = "收藏与历史")
                     }
                     IconButton(onClick = onOpenSources) {
-                        Icon(Icons.Filled.Settings, contentDescription = "源与设置")
+                        Icon(Icons.Filled.Storage, contentDescription = "源管理")
+                    }
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Filled.Settings, contentDescription = "设置")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
