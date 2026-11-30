@@ -21,7 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
@@ -223,6 +223,16 @@ private fun DetailContent(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                OutlinedButton(
+                    onClick = { onExternalPlay(state.hasResume) },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
+                    Text(
+                        text = "外部播放",
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
+                }
                 Button(
                     onClick = if (state.hasResume) onResume else onPlayFirst,
                     modifier = Modifier.weight(1f),
@@ -230,16 +240,6 @@ private fun DetailContent(
                     Icon(Icons.Filled.PlayArrow, contentDescription = null)
                     Text(
                         text = if (state.hasResume) "继续观看" else "开始播放",
-                        modifier = Modifier.padding(start = 6.dp),
-                    )
-                }
-                OutlinedButton(
-                    onClick = { onExternalPlay(state.hasResume) },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Filled.OpenInNew, contentDescription = null)
-                    Text(
-                        text = "外部播放",
                         modifier = Modifier.padding(start = 6.dp),
                     )
                 }
