@@ -315,7 +315,13 @@ class PlayerController(
                 if (ep != null && ep.mediaItemCount > 0) {
                     val position = ep.currentPosition
                     val duration = ep.duration.takeIf { it > 0L } ?: 0L
-                    _state.update { it.copy(positionMs = position, durationMs = duration) }
+                    _state.update {
+                        it.copy(
+                            positionMs = position,
+                            durationMs = duration,
+                            bufferedMs = ep.bufferedPosition.coerceIn(0L, duration),
+                        )
+                    }
                     if (System.currentTimeMillis() - lastSavedAt >= SAVE_INTERVAL_MS && ep.isPlaying) {
                         saveProgress()
                     }

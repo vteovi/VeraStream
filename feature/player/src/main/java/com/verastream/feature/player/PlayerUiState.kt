@@ -19,6 +19,8 @@ data class PlayerUiState(
     val buffering: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
+    /** 已缓冲到的位置，进度条上画缓冲段。 */
+    val bufferedMs: Long = 0L,
     val speed: Float = 1f,
     val controlsVisible: Boolean = true,
     val locked: Boolean = false,

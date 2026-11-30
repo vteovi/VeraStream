@@ -11,11 +11,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,14 +60,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -76,6 +75,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -387,33 +391,15 @@ fun PlayerScreen(
                     val position = (if (seekPreview >= 0L) seekPreview else state.positionMs)
                         .coerceIn(0L, duration)
                     Text(
-                        text = if (seekPreview >= 0L) {
-                            "${formatPlaybackPosition(position)} / ${formatPlaybackPosition(duration)}"
-                        } else {
-                            ""
-                        },
+                        text = "${formatPlaybackPosition(position)} / ${formatPlaybackPosition(duration)}",
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White,
                     )
-                    Slider(
-                        value = position.toFloat(),
-                        onValueChange = { onSeek(it.toLong()) },
-                        valueRange = 0f..duration.toFloat(),
-                        colors = SliderDefaults.colors(
-                            thumbColor = MaterialTheme.colorScheme.primary,
-                            activeTrackColor = MaterialTheme.colorScheme.primary,
-                        ),
-                        // 滑块画成圆形（Material 风格），直径 12dp
-                        thumb = {
-                            Box(
-                                Modifier
-                                    .size(12.dp)
-                                    .background(
-                                        MaterialTheme.colorScheme.primary,
-                                        CircleShape,
-                                    ),
-                            )
-                        },
+                    VeraProgressBar(
+                        positionMs = position,
+                        durationMs = duration,
+                        bufferedMs = state.bufferedMs,
+                        onSeek = onSeek,
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = onTogglePlay) {
@@ -570,6 +556,112 @@ fun PlayerScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * 播放进度条：半透明轨道 + 缓冲段 + 主题色渐变已播段 + 白边圆点。
+ * 支持点击跳转与按住拖动（拖动时圆点放大）。
+ */
+@Composable
+private fun VeraProgressBar(
+    positionMs: Long,
+    durationMs: Long,
+    bufferedMs: Long,
+    onSeek: (Long) -> Unit,
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val playedColor = lerp(primary, Color.White, 0.3f)
+    var dragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .pointerInput(durationMs) {
+                detectTapGestures { offset ->
+                    if (durationMs > 0L) {
+                        val fraction = (offset.x / size.width).coerceIn(0f, 1f)
+                        onSeek((fraction * durationMs).toLong())
+                    }
+                }
+            }
+            .pointerInput(durationMs) {
+                detectDragGestures(
+                    onDragStart = { offset ->
+                        dragging = true
+                        dragFraction = if (durationMs > 0L) {
+                            (offset.x / size.width).coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        dragFraction = (dragFraction + dragAmount.x / size.width).coerceIn(0f, 1f)
+                    },
+                    onDragEnd = {
+                        if (durationMs > 0L) {
+                            onSeek((dragFraction * durationMs).toLong())
+                        }
+                        dragging = false
+                    },
+                    onDragCancel = { dragging = false },
+                )
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Canvas(Modifier.fillMaxWidth().height(40.dp)) {
+            val trackHeight = 4.dp.toPx()
+            val centerY = size.height / 2f
+            val currentFraction = (if (dragging) {
+                dragFraction
+            } else if (durationMs > 0L) {
+                positionMs.toFloat() / durationMs
+            } else {
+                0f
+            }).coerceIn(0f, 1f)
+            val bufferedFraction = (if (durationMs > 0L) {
+                bufferedMs.toFloat() / durationMs
+            } else {
+                0f
+            }).coerceIn(0f, 1f)
+            val trackTop = centerY - trackHeight / 2f
+
+            fun drawTrack(fraction: Float, color: Color) {
+                if (fraction <= 0f) return
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(0f, trackTop),
+                    size = Size(size.width * fraction, trackHeight),
+                    cornerRadius = CornerRadius(trackHeight / 2f),
+                )
+            }
+
+            // 轨道 → 缓冲 → 已播（渐变），三层叠加
+            drawTrack(1f, Color.White.copy(alpha = 0.22f))
+            drawTrack(bufferedFraction, Color.White.copy(alpha = 0.4f))
+            if (currentFraction > 0f) {
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(listOf(primary, playedColor)),
+                    topLeft = Offset(0f, trackTop),
+                    size = Size(size.width * currentFraction, trackHeight),
+                    cornerRadius = CornerRadius(trackHeight / 2f),
+                )
+            }
+
+            // 圆点：普通 11dp，拖动放大到 15dp，白色描边
+            val thumbRadius = (if (dragging) 7.5.dp else 5.5.dp).toPx()
+            val thumbCenter = Offset(size.width * currentFraction, centerY)
+            drawCircle(color = primary, radius = thumbRadius, center = thumbCenter)
+            drawCircle(
+                color = Color.White,
+                radius = thumbRadius,
+                center = thumbCenter,
+                style = Stroke(width = 2.dp.toPx()),
+            )
         }
     }
 }
