@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -313,10 +314,10 @@ fun PlayerScreen(
                     Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .height(160.dp)
+                        .height(96.dp)
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color(0xB3000000), Color.Transparent),
+                                listOf(Color(0x99000000), Color.Transparent),
                             ),
                         ),
                 )
@@ -324,10 +325,10 @@ fun PlayerScreen(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(200.dp)
+                        .height(128.dp)
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Transparent, Color(0xCC000000)),
+                                listOf(Color.Transparent, Color(0xB3000000)),
                             ),
                         ),
                 )
@@ -402,6 +403,17 @@ fun PlayerScreen(
                             thumbColor = MaterialTheme.colorScheme.primary,
                             activeTrackColor = MaterialTheme.colorScheme.primary,
                         ),
+                        // 滑块画成圆形（Material 风格），直径 12dp
+                        thumb = {
+                            Box(
+                                Modifier
+                                    .size(12.dp)
+                                    .background(
+                                        MaterialTheme.colorScheme.primary,
+                                        CircleShape,
+                                    ),
+                            )
+                        },
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = onTogglePlay) {
