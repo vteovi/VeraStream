@@ -270,22 +270,12 @@ fun PlayerScreen(
                 }
             }
 
-            // 左侧亮度、右侧音量
+            // 亮度/音量提示统一显示在画面中央，手指遮不到；同一时刻只展示一个，避免重叠
             GestureLevelHud(
-                value = brightnessHud,
-                icon = Icons.Filled.Brightness6,
-                label = "亮度",
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 32.dp),
-            )
-            GestureLevelHud(
-                value = volumeHud,
-                icon = Icons.Filled.VolumeUp,
-                label = "音量",
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 32.dp),
+                value = volumeHud ?: brightnessHud,
+                icon = if (volumeHud != null) Icons.Filled.VolumeUp else Icons.Filled.Brightness6,
+                label = if (volumeHud != null) "音量" else "亮度",
+                modifier = Modifier.align(Alignment.Center),
             )
 
             // 双击暂停/播放的反馈
