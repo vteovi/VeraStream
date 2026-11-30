@@ -100,6 +100,21 @@ class SourceRepository @Inject constructor(
         sourceDao.setEnabled(id, enabled)
     }
 
+    /**
+     * 置顶切换：sortOrder 为负即视为已置顶。
+     * 置顶 = 当前最小 sortOrder - 1；取消置顶 = 归 0 回到常规排序。
+     * 展示排序里负 sortOrder 的源排在所有源最前，优先于健康状态排序。
+     */
+    suspend fun togglePin(id: Long) = withContext(dispatchers.io) {
+        val current = sourceDao.getById(id) ?: return@withContext
+        if (current.sortOrder < 0) {
+            sourceDao.setSortOrder(id, 0)
+        } else {
+            val minSort = sourceDao.getAll().minOf { it.sortOrder }
+            sourceDao.setSortOrder(id, minSort - 1)
+        }
+    }
+
     suspend fun deleteSource(id: Long) = withContext(dispatchers.io) {
         categoryDao.deleteBySource(id)
         sourceDao.deleteById(id)

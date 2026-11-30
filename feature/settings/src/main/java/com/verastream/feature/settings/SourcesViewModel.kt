@@ -41,13 +41,21 @@ class SourcesViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             sourceRepository.observeSources().collect { sources ->
-                // 检测后可用的源排前面、不可用的沉底（同状态保持原有顺序）
+                // 排序：置顶（sortOrder 为负）无条件在最前，其余按可用性（检测结果）排序
                 val sorted = sources.sortedWith(
-                    compareBy({ healthRank(it.health) }, { it.sortOrder }),
+                    compareBy(
+                        { if (it.sortOrder < 0) 0 else 1 },
+                        { healthRank(it.health) },
+                        { it.sortOrder },
+                    ),
                 )
                 _uiState.update { it.copy(sources = sorted) }
             }
         }
+    }
+
+    fun togglePin(id: Long) {
+        viewModelScope.launch { sourceRepository.togglePin(id) }
     }
 
     private fun healthRank(health: SourceHealth): Int = when (health) {

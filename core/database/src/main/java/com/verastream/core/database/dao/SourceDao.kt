@@ -44,6 +44,9 @@ interface SourceDao {
     @Query("UPDATE sources SET enabled = :enabled WHERE id = :id")
     suspend fun setEnabled(id: Long, enabled: Boolean)
 
+    @Query("UPDATE sources SET sort_order = :sortOrder WHERE id = :id")
+    suspend fun setSortOrder(id: Long, sortOrder: Int)
+
     @Query(
         "UPDATE sources SET health = :health, latency_ms = :latencyMs, " +
             "last_checked_at = :checkedAt, fail_count = :failCount WHERE id = :id",

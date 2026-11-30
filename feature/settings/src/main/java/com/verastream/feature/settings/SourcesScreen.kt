@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -17,6 +18,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.HealthAndSafety
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -179,6 +181,7 @@ fun SourcesScreen(
                             onToggle = { enabled -> viewModel.setEnabled(source.id, enabled) },
                             onDelete = { viewModel.deleteSource(source.id) },
                             onCheck = { viewModel.checkOne(source) },
+                            onPin = { viewModel.togglePin(source.id) },
                         )
                     }
                 }
@@ -193,6 +196,7 @@ private fun SourceCard(
     onToggle: (Boolean) -> Unit,
     onDelete: () -> Unit,
     onCheck: () -> Unit,
+    onPin: () -> Unit,
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -242,6 +246,18 @@ private fun SourceCard(
                 }
             }
             TextButton(onClick = onCheck) { Text("检测") }
+            // 置顶：已置顶的图钉点亮，再点取消置顶
+            IconButton(onClick = onPin, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.PushPin,
+                    contentDescription = if (source.sortOrder < 0) "取消置顶" else "置顶",
+                    tint = if (source.sortOrder < 0) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
             Switch(checked = source.enabled, onCheckedChange = onToggle)
             IconButton(onClick = onDelete) {
                 Icon(
