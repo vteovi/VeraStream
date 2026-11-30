@@ -76,7 +76,7 @@ class PlayerActivity : FragmentActivity() {
 
         setContent {
             val settings by settingsRepository.flow.collectAsStateWithLifecycle(initialValue = AppSettings())
-            VeraStreamTheme(accent = settings.accent) {
+            VeraStreamTheme(accent = settings.accent, darkMode = settings.darkMode) {
                 val state by engine.controller.state.collectAsStateWithLifecycle()
                 PlayerScreen(
                     player = engine.controller.currentPlayer ?: engine.localPlayer,

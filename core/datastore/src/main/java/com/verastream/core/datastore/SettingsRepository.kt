@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.verastream.core.model.AccentPalette
+import com.verastream.core.model.DarkMode
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
 import javax.inject.Inject
@@ -29,6 +30,7 @@ class SettingsRepository @Inject constructor(
 ) {
     private object Keys {
         val accent = stringPreferencesKey("accent_palette")
+        val darkMode = stringPreferencesKey("dark_mode")
         val userAgent = stringPreferencesKey("user_agent")
         val referer = stringPreferencesKey("referer")
         val connectTimeout = longPreferencesKey("connect_timeout_ms")
@@ -36,6 +38,7 @@ class SettingsRepository @Inject constructor(
         val defaultSpeed = floatPreferencesKey("default_speed")
         val autoPlayNext = booleanPreferencesKey("auto_play_next")
         val maxSearchSources = intPreferencesKey("max_search_sources")
+        val externalPlayer = stringPreferencesKey("external_player_package")
     }
 
     val flow: Flow<AppSettings> = context.settingsDataStore.data
@@ -48,6 +51,9 @@ class SettingsRepository @Inject constructor(
                 accent = prefs[Keys.accent]
                     ?.let { name -> AccentPalette.entries.firstOrNull { it.name == name } }
                     ?: defaults.accent,
+                darkMode = prefs[Keys.darkMode]
+                    ?.let { name -> DarkMode.entries.firstOrNull { it.name == name } }
+                    ?: defaults.darkMode,
                 userAgent = prefs[Keys.userAgent] ?: defaults.userAgent,
                 referer = prefs[Keys.referer] ?: defaults.referer,
                 connectTimeoutMs = prefs[Keys.connectTimeout] ?: defaults.connectTimeoutMs,
@@ -55,12 +61,15 @@ class SettingsRepository @Inject constructor(
                 defaultSpeed = prefs[Keys.defaultSpeed] ?: defaults.defaultSpeed,
                 autoPlayNext = prefs[Keys.autoPlayNext] ?: defaults.autoPlayNext,
                 maxSearchSources = prefs[Keys.maxSearchSources] ?: defaults.maxSearchSources,
+                externalPlayerPackage = prefs[Keys.externalPlayer] ?: defaults.externalPlayerPackage,
             )
         }
 
     suspend fun current(): AppSettings = flow.first()
 
     suspend fun setAccent(value: AccentPalette) = edit { it[Keys.accent] = value.name }
+
+    suspend fun setDarkMode(value: DarkMode) = edit { it[Keys.darkMode] = value.name }
 
     suspend fun setUserAgent(value: String) = edit { it[Keys.userAgent] = value.trim() }
 
@@ -76,6 +85,9 @@ class SettingsRepository @Inject constructor(
     suspend fun setAutoPlayNext(value: Boolean) = edit { it[Keys.autoPlayNext] = value }
 
     suspend fun setMaxSearchSources(value: Int) = edit { it[Keys.maxSearchSources] = value.coerceIn(1, 200) }
+
+    /** 设置默认外部播放器，空字符串表示系统默认（每次询问）。 */
+    suspend fun setExternalPlayer(packageName: String) = edit { it[Keys.externalPlayer] = packageName.trim() }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.settingsDataStore.edit(block)

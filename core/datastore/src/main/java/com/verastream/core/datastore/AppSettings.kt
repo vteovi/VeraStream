@@ -1,10 +1,12 @@
 package com.verastream.core.datastore
 
 import com.verastream.core.model.AccentPalette
+import com.verastream.core.model.DarkMode
 
 /** 应用级设置，默认值即"开箱可用"的配置。 */
 data class AppSettings(
     val accent: AccentPalette = AccentPalette.BLUE,
+    val darkMode: DarkMode = DarkMode.SYSTEM,
     val userAgent: String = DEFAULT_USER_AGENT,
     val referer: String = "",
     val connectTimeoutMs: Long = 15_000L,
@@ -12,6 +14,8 @@ data class AppSettings(
     val defaultSpeed: Float = 1f,
     val autoPlayNext: Boolean = true,
     val maxSearchSources: Int = 30,
+    /** 外部播放器包名，空字符串表示用系统默认（每次弹选择器）。 */
+    val externalPlayerPackage: String = "",
 ) {
     companion object {
         const val DEFAULT_USER_AGENT =
