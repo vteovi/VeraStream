@@ -5,6 +5,9 @@
 
 .DESCRIPTION
     - 自动设置 JAVA_HOME（默认 C:\Java\jdk-17）
+    - 构建前按 SemVer + Conventional Commits 自动提升版本号（versionCode 每次 +1）：
+      最新 commit 是 BREAKING CHANGE/! -> MAJOR；feat: -> MINOR；其余(fix: 等) -> PATCH。
+      构建失败会回滚版本号，避免空跳。
     - 从 app/build.gradle.kts 读取 versionName 用于产物命名
     - 构建结束后清理残留的 java 进程（Gradle/Kotlin 守护进程）
     - Release 产物复制为 VeraStream-<版本>-release.apk 放在项目根目录
@@ -58,13 +61,51 @@ if (-not $DebugApk -and -not (Test-Path (Join-Path $root 'keystore.properties'))
     throw "找不到 keystore.properties，无法签名 Release 包。可改用 -DebugApk。"
 }
 
-# ---------- 读取版本号 ----------
+# ---------- 读取并自动提升版本号（SemVer + Conventional Commits） ----------
+# 升档规则按业界通用约定，依据最新一次 commit 的类型判断：
+#   BREAKING CHANGE / type!:  -> MAJOR（1.0.4 -> 2.0.0）
+#   feat:                    -> MINOR（0.2.4 -> 0.3.0）
+#   fix: / 其他              -> PATCH（0.2.4 -> 0.2.5）
+# versionCode 每次 +1（Android 要求单调递增，覆盖安装依赖它）。
 $gradleFile = Join-Path $root 'app\build.gradle.kts'
-$version = '0.0.0'
-$versionLine = Select-String -Path $gradleFile -Pattern 'versionName\s*=\s*"([^"]+)"' | Select-Object -First 1
-if ($versionLine) {
-    $version = $versionLine.Matches[0].Groups[1].Value
+$gradleText = [System.IO.File]::ReadAllText($gradleFile)
+$versionMatch = [regex]::Match($gradleText, 'versionName\s*=\s*"([^"]+)"')
+$codeMatch = [regex]::Match($gradleText, 'versionCode\s*=\s*(\d+)')
+if (-not $versionMatch.Success -or -not $codeMatch.Success) {
+    throw "无法从 app\build.gradle.kts 解析 versionName / versionCode"
 }
+$currentVersion = $versionMatch.Groups[1].Value
+$versionCode = [int]$codeMatch.Groups[1].Value
+
+$subject = ''
+try { $subject = ((& git -C $root log -1 --pretty=%s 2>$null) | Out-String).Trim() } catch { }
+
+$bump = 'patch'
+if ($subject -match 'BREAKING CHANGE' -or $subject -match '^[a-z]+(\([^)]*\))?!:') {
+    $bump = 'major'
+} elseif ($subject -match '^feat(\(|:)') {
+    $bump = 'minor'
+}
+
+$parts = $currentVersion.Split('.')
+$major = [int]$parts[0]
+$minor = [int]$parts[1]
+$patch = [int]$parts[2]
+switch ($bump) {
+    'major' { $major++; $minor = 0; $patch = 0 }
+    'minor' { $minor++; $patch = 0 }
+    'patch' { $patch++ }
+}
+$version = "$major.$minor.$patch"
+$newVersionCode = $versionCode + 1
+
+$gradleTextOriginal = $gradleText
+$gradleText = $gradleText -replace 'versionCode\s*=\s*\d+', "versionCode = $newVersionCode"
+$gradleText = $gradleText -replace 'versionName\s*=\s*"[^"]+"', ('versionName = "' + $version + '"')
+[System.IO.File]::WriteAllText($gradleFile, $gradleText)
+
+Write-Host "[ver  ] $currentVersion -> $version (versionCode $newVersionCode, 升 $bump 档)" -ForegroundColor Yellow
+if ($subject) { Write-Host "[ver  ] 依据最新 commit: $subject" -ForegroundColor DarkGray }
 
 # ---------- 构建 ----------
 $variant = if ($DebugApk) { 'debug' } else { 'release' }
@@ -85,7 +126,9 @@ $stopwatch.Stop()
 Get-Process java -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
 if ($exitCode -ne 0) {
-    throw "构建失败，退出码 $exitCode（耗时 $([math]::Round($stopwatch.Elapsed.TotalMinutes, 1)) 分钟）"
+    # 构建失败时回滚版本号，避免下次构建空跳一档
+    [System.IO.File]::WriteAllText($gradleFile, $gradleTextOriginal)
+    throw "构建失败，退出码 $exitCode（版本号已回滚到 $currentVersion）"
 }
 
 # ---------- 复制产物 ----------
