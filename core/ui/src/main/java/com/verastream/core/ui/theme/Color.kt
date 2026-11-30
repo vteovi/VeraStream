@@ -14,6 +14,17 @@ val TextTertiary = Color(0xFF6B7280)
 val ErrorRed = Color(0xFFFF6B6B)
 val Scrim = Color(0xCC000000)
 
+// ---------- 浅色主题专用颜色 ----------
+val LightBackground = Color(0xFFF6F7F9)
+val LightSurface = Color(0xFFFFFFFF)
+val LightSurfaceVariant = Color(0xFFECEEF2)
+
+val LightTextPrimary = Color(0xFF14161B)
+val LightTextSecondary = Color(0xFF5A6070)
+val LightTextTertiary = Color(0xFF8A90A0)
+
+val LightErrorRed = Color(0xFFD32F2F)
+
 /** 默认主色（蓝）。 */
 val AccentBlue = Color(0xFF3D7EFF)
 

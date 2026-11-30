@@ -1,20 +1,27 @@
 package com.verastream.feature.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -25,6 +32,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -39,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.verastream.core.model.AccentPalette
+import com.verastream.core.model.DarkMode
 import com.verastream.core.ui.theme.color
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -53,6 +62,8 @@ fun SettingsScreen(
     var maxSearchInput by remember(settings.maxSearchSources) {
         mutableStateOf(settings.maxSearchSources.toString())
     }
+    var showPlayerDialog by remember { mutableStateOf(false) }
+    val playerOptions = remember { viewModel.queryExternalPlayers() }
 
     Scaffold(
         topBar = {
@@ -80,6 +91,24 @@ fun SettingsScreen(
             item {
                 Column {
                     Text(
+                        text = "深色模式",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DarkMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = settings.darkMode == mode,
+                                onClick = { viewModel.setDarkMode(mode) },
+                                label = { Text(mode.label) },
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                Column {
+                    Text(
                         text = "主题色",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -101,6 +130,44 @@ fun SettingsScreen(
                             )
                         }
                     }
+                }
+            }
+
+            item { HorizontalDivider() }
+            item {
+                SectionTitle("播放")
+            }
+            item {
+                val currentLabel = when {
+                    settings.externalPlayerPackage.isBlank() -> "系统默认（每次询问）"
+                    else -> playerOptions
+                        .firstOrNull { it.packageName == settings.externalPlayerPackage }
+                        ?.label ?: settings.externalPlayerPackage
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showPlayerDialog = true }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "外部播放器",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = currentLabel,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
 
@@ -214,6 +281,91 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+    }
+
+    if (showPlayerDialog) {
+        AlertDialog(
+            onDismissRequest = { showPlayerDialog = false },
+            title = { Text("选择外部播放器") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 400.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    PlayerOptionRow(
+                        label = "系统默认（每次询问）",
+                        packageName = "",
+                        selected = settings.externalPlayerPackage.isBlank(),
+                        onClick = {
+                            viewModel.setExternalPlayer("")
+                            showPlayerDialog = false
+                        },
+                    )
+                    if (playerOptions.isEmpty()) {
+                        Text(
+                            text = "没有检测到其它视频播放应用",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 8.dp),
+                        )
+                    }
+                    playerOptions.forEach { option ->
+                        PlayerOptionRow(
+                            label = option.label,
+                            packageName = option.packageName,
+                            selected = settings.externalPlayerPackage == option.packageName,
+                            onClick = {
+                                viewModel.setExternalPlayer(option.packageName)
+                                showPlayerDialog = false
+                            },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPlayerDialog = false }) { Text("取消") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun PlayerOptionRow(
+    label: String,
+    packageName: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+            if (packageName.isNotBlank()) {
+                Text(
+                    text = packageName,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (selected) {
+            Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = "当前选择",
+                tint = MaterialTheme.colorScheme.primary,
+            )
         }
     }
 }
