@@ -63,7 +63,8 @@ fun SettingsScreen(
         mutableStateOf(settings.maxSearchSources.toString())
     }
     var showPlayerDialog by remember { mutableStateOf(false) }
-    val playerOptions = remember { viewModel.queryExternalPlayers() }
+    // 每次打开选择框时重新扫描，避免刚安装的播放器要重启应用才出现
+    var playerOptions by remember { mutableStateOf(viewModel.queryExternalPlayers()) }
 
     Scaffold(
         topBar = {
@@ -147,7 +148,10 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { showPlayerDialog = true }
+                        .clickable {
+                            playerOptions = viewModel.queryExternalPlayers()
+                            showPlayerDialog = true
+                        }
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

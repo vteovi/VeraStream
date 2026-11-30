@@ -46,22 +46,20 @@ class SettingsViewModel @Inject constructor(
 
     /**
      * 设备上能播放视频的应用列表（不含本应用），用于外部播放器选择。
-     * 系统"每次询问"的列表来自同一组 intent 匹配，这里用多个常见协议分别扫描再合并，
-     * 才能收齐只声明了部分 scheme（file/rtsp 等）的播放器；probe 必须与实际发送的
-     * http scheme + video 媒体类型形态一致，否则 http 专用的播放器查不到。
+     * 系统"每次询问"的列表来自同一组 intent 匹配，这里用多个常见协议与媒体类型分别扫描再合并，
+     * 才能收齐只声明了部分 scheme（file/rtsp 等）或 mime（m3u8 等）的播放器。
+     * 注意：探测组合必须与 AndroidManifest 里的 queries 一一对应，否则会被包可见性过滤掉。
      */
     fun queryExternalPlayers(): List<PlayerOption> {
         val pm = context.packageManager
-        val probeUrls = listOf(
-            "http://verastream.probe/v.mp4",
-            "https://verastream.probe/v.mp4",
-            "rtsp://verastream.probe/v.mp4",
-            "file:///sdcard/Download/v.mp4",
-        )
         val seen = LinkedHashMap<String, PlayerOption>()
-        probeUrls.forEach { url ->
+        PROBE_TARGETS.forEach { (url, mime) ->
             val probe = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(Uri.parse(url), "video/*")
+                if (mime != null) {
+                    setDataAndType(Uri.parse(url), mime)
+                } else {
+                    data = Uri.parse(url)
+                }
             }
             pm.queryIntentActivities(probe, 0).forEach { info ->
                 val pkg = info.activityInfo.packageName
@@ -97,3 +95,14 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { settingsRepository.setMaxSearchSources(value) }
     }
 }
+
+/** 外部播放器探测组合：(示例地址, MIME)；MIME 为 null 表示不带类型，用于匹配只声明 scheme 的播放器。 */
+private val PROBE_TARGETS: List<Pair<String, String?>> = listOf(
+    "http://verastream.probe/v.mp4" to "video/*",
+    "https://verastream.probe/v.mp4" to "video/*",
+    "http://verastream.probe/v.m3u8" to "application/x-mpegURL",
+    "rtsp://verastream.probe/v.mp4" to "video/*",
+    "file:///sdcard/Download/v.mp4" to "video/*",
+    "content://verastream.probe/v.mp4" to "video/*",
+    "http://verastream.probe/v.mp4" to null,
+)
