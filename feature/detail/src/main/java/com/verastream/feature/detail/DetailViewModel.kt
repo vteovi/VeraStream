@@ -94,13 +94,14 @@ class DetailViewModel @Inject constructor(
     }
 
     /**
-     * 选出可播放的线路：优先沿用指定线路（如上次观看的），
-     * 但它没有可播放分集时回退到第一条有可播放分集的线路，
+     * 选出默认线路：m3u8 线路兼容性最好，优先选中；
+     * 没有 m3u8 时沿用指定线路（如上次观看的），它不可播再回退到第一条可播放的，
      * 避免默认选中空线路导致点"开始播放"没反应。
      */
     private fun selectPlayableLine(detail: VodDetail, preferred: Int): Int {
         val lines = detail.lines
         if (lines.isEmpty()) return 0
+        lines.indexOfFirst { it.hasPlayableM3u8 }.takeIf { it >= 0 }?.let { return it }
         if (preferred in lines.indices && lines[preferred].episodes.any { it.playable }) return preferred
         return lines.indexOfFirst { it.episodes.any { it.playable } }.takeIf { it >= 0 } ?: 0
     }

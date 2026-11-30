@@ -30,7 +30,11 @@ data class PlayLine(
     val name: String,
     val note: String? = null,
     val episodes: List<Episode> = emptyList(),
-)
+) {
+    /** 线路里有可播放的 m3u8 链接（兼容性最好，默认优先展示这种线路）。 */
+    val hasPlayableM3u8: Boolean
+        get() = episodes.any { it.playable && it.url.contains("m3u8", ignoreCase = true) }
+}
 
 data class Episode(
     val index: Int,

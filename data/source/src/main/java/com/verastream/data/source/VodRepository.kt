@@ -185,18 +185,20 @@ class VodRepository @Inject constructor(
                 val vod = result.value.vods.firstOrNull()
                     ?: return@withContext AppResult.Failure(DataError.Empty("该源没有返回影片详情"))
                 sourceRepository.recordOutcome(source, true)
+                val lines = MacCmsPlayUrlParser.parse(
+                    playFrom = vod.playFrom,
+                    playUrl = vod.playUrl,
+                    playNote = vod.playNote,
+                    origin = originOf(source.apiUrl),
+                )
                 AppResult.Success(
                     VodDetail(
                         summary = vod.toSummary(source),
                         director = vod.director,
                         actors = vod.actor,
                         content = cleanDescription(vod.content),
-                        lines = MacCmsPlayUrlParser.parse(
-                            playFrom = vod.playFrom,
-                            playUrl = vod.playUrl,
-                            playNote = vod.playNote,
-                            origin = originOf(source.apiUrl),
-                        ),
+                        // m3u8 线路兼容性最好，稳定排序到最前（详情页与播放页共用此顺序，索引才一致）
+                        lines = lines.sortedByDescending { it.hasPlayableM3u8 },
                     ),
                 )
             }
