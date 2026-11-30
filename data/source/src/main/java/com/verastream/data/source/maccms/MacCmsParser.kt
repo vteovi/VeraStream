@@ -24,7 +24,8 @@ internal object MacCmsParser {
         val trimmed = body.trim()
         if (trimmed.isEmpty()) return AppResult.Failure(DataError.Empty("接口返回空内容"))
         if (trimmed.startsWith("<")) {
-            return AppResult.Failure(DataError.Unsupported("该接口返回 XML，暂不支持"))
+            // XML 形态的通用接口（<rss><list><video>），字段名与 JSON 版一致
+            return MacCmsXmlParser.parse(trimmed)
         }
 
         val root = runCatching { json.parseToJsonElement(trimmed) }.getOrNull()

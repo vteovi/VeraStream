@@ -79,10 +79,10 @@ class MacCmsParserTest {
     }
 
     @Test
-    fun `XML 响应返回不支持`() {
+    fun `XML 响应分流到 XML 解析，缺少 list 节点报解析错误`() {
         val result = MacCmsParser.parse("""<?xml version="1.0" encoding="utf-8"?><rss></rss>""")
         assertTrue(result is AppResult.Failure)
-        assertTrue((result as AppResult.Failure).error is DataError.Unsupported)
+        assertTrue((result as AppResult.Failure).error is DataError.Parse)
     }
 
     @Test
