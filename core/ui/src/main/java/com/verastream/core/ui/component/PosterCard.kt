@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 
-/** 竖版海报卡片，首页、搜索、收藏、历史共用。 */
+/** 竖版海报卡片，首页、搜索、收藏、历史共用。[width] 传 null 表示宽度自适应（跟随外层约束）。 */
 @Composable
 fun PosterCard(
     title: String,
@@ -31,12 +31,12 @@ fun PosterCard(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     cornerText: String? = null,
-    width: Dp = 112.dp,
+    width: Dp? = 112.dp,
     onClick: () -> Unit,
 ) {
     Column(
         modifier = modifier
-            .width(width)
+            .then(if (width != null) Modifier.width(width) else Modifier)
             .clickable(onClick = onClick),
     ) {
         Box(

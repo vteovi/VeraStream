@@ -135,17 +135,19 @@ class BrowseViewModel @Inject constructor(
                     val page = result.value
                     _uiState.update { current ->
                         val items = if (reset) page.items else current.items + page.items
+                        // 空页视为没有下一页，避免 total 不准时反复请求空页
+                        val hasNext = page.hasNextPage && page.items.isNotEmpty()
                         pageCache[cacheKey(current.selectedTypeId)] = CachedPage(
                             items = items,
                             page = page.page,
-                            hasNext = page.hasNextPage,
+                            hasNext = hasNext,
                         )
                         current.copy(
                             loading = false,
                             loadingMore = false,
                             items = items,
                             page = page.page,
-                            hasNext = page.hasNextPage,
+                            hasNext = hasNext,
                         )
                     }
                 }

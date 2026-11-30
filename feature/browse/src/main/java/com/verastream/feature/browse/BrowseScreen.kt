@@ -1,10 +1,12 @@
 package com.verastream.feature.browse
 
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -152,9 +155,13 @@ fun BrowseScreen(
                                 totalX += change.positionChange().x
                                 totalY += change.positionChange().y
                                 if (!horizontal) {
-                                    // 明显是竖向手势，让给列表
-                                    if (abs(totalY) > slop && abs(totalY) > abs(totalX)) break
-                                    if (abs(totalX) > slop) horizontal = true
+                                    // 横向只要不明显弱于竖向就接管：起手抖动、斜着滑都能正常切
+                                    if (abs(totalX) > slop && abs(totalX) >= abs(totalY) * 0.8f) {
+                                        horizontal = true
+                                    } else if (abs(totalY) > slop * 2f && abs(totalY) > abs(totalX)) {
+                                        // 竖向非常明确才让给列表，避免误杀横向手势
+                                        break
+                                    }
                                 }
                                 if (horizontal) {
                                     change.consume()
@@ -182,28 +189,47 @@ fun BrowseScreen(
 
                     state.items.isEmpty() -> EmptyState("该分类下暂时没有内容")
 
-                    else -> LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        state = gridState,
-                        contentPadding = PaddingValues(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        items(state.items, key = { "${it.sourceId}-${it.vodId}" }) { vod ->
-                            PosterCard(
-                                title = vod.name,
-                                posterUrl = vod.pic,
-                                subtitle = vod.remarks,
-                                width = 100.dp,
-                                modifier = Modifier.fillMaxWidth(),
-                                onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
-                            )
-                        }
+                    else -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                        // 按屏宽决定列数：每列目标约 110dp，手机 3 列，平板/宽屏更多
+                        val columns = (maxWidth.value / CARD_MIN_WIDTH_DP).toInt().coerceIn(3, 8)
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(columns),
+                            state = gridState,
+                            contentPadding = PaddingValues(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            items(state.items, key = { "${it.sourceId}-${it.vodId}" }) { vod ->
+                                PosterCard(
+                                    title = vod.name,
+                                    posterUrl = vod.pic,
+                                    subtitle = vod.remarks,
+                                    width = null,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
+                                )
+                            }
 
-                        if (state.loadingMore) {
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                            if (state.loadingMore) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                            }
+
+                            // 加载更多失败时给可点击的重试入口，否则滚到底会永远卡住
+                            if (state.error != null && state.items.isNotEmpty() && !state.loadingMore) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Text(
+                                        text = "加载更多失败，点按重试",
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { viewModel.loadMore() }
+                                            .padding(16.dp),
+                                        color = MaterialTheme.colorScheme.error,
+                                        textAlign = TextAlign.Center,
+                                    )
                                 }
                             }
                         }
@@ -214,5 +240,8 @@ fun BrowseScreen(
     }
 }
 
-/** 左右滑动超过屏幕宽度的这个比例才切换分类，避免误触。 */
-private const val SWIPE_THRESHOLD_FRACTION = 0.25f
+/** 左右滑动超过屏幕宽度的这个比例才切换分类，避免误触；0.15 约为一节拇指的自然滑动距离。 */
+private const val SWIPE_THRESHOLD_FRACTION = 0.15f
+
+/** 自适应列数时每列的目标宽度（dp）。 */
+private const val CARD_MIN_WIDTH_DP = 110f

@@ -50,5 +50,10 @@ data class VodPage(
     val pageCount: Int = 1,
     val total: Int = 0,
 ) {
-    val hasNextPage: Boolean get() = page < pageCount
+    val hasNextPage: Boolean
+        get() = when {
+            pageCount > 1 -> page < pageCount
+            // 部分采集接口不返回 pagecount（恒为 1），改用 total 推断是否还有下一页
+            else -> total > page * maxOf(items.size, 1)
+        }
 }
