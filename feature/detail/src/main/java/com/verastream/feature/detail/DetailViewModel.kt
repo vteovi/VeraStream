@@ -61,7 +61,10 @@ class DetailViewModel @Inject constructor(
             _uiState.update { state ->
                 state.copy(
                     resume = resume,
-                    selectedLine = resume?.lineIndex ?: state.selectedLine,
+                    selectedLine = when (val detail = state.detail) {
+                        null -> resume?.lineIndex ?: state.selectedLine
+                        else -> selectPlayableLine(detail, resume?.lineIndex ?: state.selectedLine)
+                    },
                 )
             }
         }
@@ -75,7 +78,7 @@ class DetailViewModel @Inject constructor(
                     it.copy(
                         loading = false,
                         detail = result.value,
-                        selectedLine = it.selectedLine.coerceIn(0, maxOf(result.value.lines.lastIndex, 0)),
+                        selectedLine = selectPlayableLine(result.value, it.selectedLine),
                     )
                 }
 
@@ -88,6 +91,18 @@ class DetailViewModel @Inject constructor(
 
     fun selectLine(index: Int) {
         _uiState.update { it.copy(selectedLine = index) }
+    }
+
+    /**
+     * 选出可播放的线路：优先沿用指定线路（如上次观看的），
+     * 但它没有可播放分集时回退到第一条有可播放分集的线路，
+     * 避免默认选中空线路导致点"开始播放"没反应。
+     */
+    private fun selectPlayableLine(detail: VodDetail, preferred: Int): Int {
+        val lines = detail.lines
+        if (lines.isEmpty()) return 0
+        if (preferred in lines.indices && lines[preferred].episodes.any { it.playable }) return preferred
+        return lines.indexOfFirst { it.episodes.any { it.playable } }.takeIf { it >= 0 } ?: 0
     }
 
     fun toggleFavorite() {
@@ -107,7 +122,8 @@ class DetailViewModel @Inject constructor(
         val state = _uiState.value
         val detail = state.detail ?: return null
         val resume = state.resume
-        val lineIndex = state.selectedLine.coerceIn(0, maxOf(detail.lines.lastIndex, 0))
+        // 兜底：手动选中的线路没有可播放分集时，自动改用第一条能播的
+        val lineIndex = selectPlayableLine(detail, state.selectedLine)
         val targetEpisode = when {
             episodeIndex != null -> episodeIndex
             fromResume && resume != null -> resume.episodeIndex
