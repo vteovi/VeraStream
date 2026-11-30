@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.verastream.core.model.SearchGroup
+import com.verastream.core.ui.component.EmptyState
 import com.verastream.core.ui.component.PosterCard
 import com.verastream.core.ui.component.toDisplayText
 
@@ -72,7 +73,10 @@ fun SearchScreen(
                             .fillMaxWidth()
                             .focusRequester(focusRequester),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                        keyboardActions = KeyboardActions(onSearch = {
+                            viewModel.submit()
+                            keyboard?.hide()
+                        }),
                         trailingIcon = {
                             if (state.query.isNotEmpty()) {
                                 IconButton(onClick = viewModel::clear) {
@@ -113,6 +117,20 @@ fun SearchScreen(
                 ) {
                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }
+
+                // 输入了但还没按回车：提示用户，不提前请求
+                !state.searched && state.groups.isEmpty() -> Box(
+                    Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "输入完成后按回车开始搜索",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                state.groups.isEmpty() -> EmptyState("没有找到相关内容")
 
                 else -> LazyColumn(
                     modifier = Modifier.fillMaxSize(),

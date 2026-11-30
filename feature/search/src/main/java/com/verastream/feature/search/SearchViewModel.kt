@@ -8,7 +8,6 @@ import com.verastream.data.source.VodRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +17,8 @@ import kotlinx.coroutines.launch
 data class SearchUiState(
     val query: String = "",
     val searching: Boolean = false,
+    /** 当前关键词是否已经发起过搜索（输入过程中为 false）。 */
+    val searched: Boolean = false,
     val groups: List<SearchGroup> = emptyList(),
     val history: List<String> = emptyList(),
 ) {
@@ -43,43 +44,45 @@ class SearchViewModel @Inject constructor(
         }
     }
 
+    /** 只更新输入框内容，不发起搜索（避免打字过程频繁请求）。 */
     fun onQueryChange(value: String) {
-        _uiState.update { it.copy(query = value) }
         searchJob?.cancel()
-
-        if (value.isBlank()) {
-            _uiState.update { it.copy(groups = emptyList(), searching = false) }
-            return
+        _uiState.update {
+            it.copy(query = value, searching = false, searched = false, groups = emptyList())
         }
+    }
 
+    /** 按回车或点历史词时才真正搜索。 */
+    fun submit() {
+        val value = _uiState.value.query.trim()
+        if (value.isBlank()) return
+        searchJob?.cancel()
         searchJob = viewModelScope.launch {
-            delay(DEBOUNCE_MS)
-            _uiState.update { it.copy(searching = true, groups = emptyList()) }
+            _uiState.update { it.copy(searching = true, searched = false, groups = emptyList()) }
             vodRepository.search(value).collect { group ->
                 _uiState.update { state ->
                     val merged = state.groups.filterNot { it.sourceId == group.sourceId } + group
                     state.copy(groups = merged.sortedBy { it.sourceName })
                 }
             }
-            _uiState.update { it.copy(searching = false) }
+            _uiState.update { it.copy(searching = false, searched = true) }
             searchHistoryRepository.record(value)
         }
     }
 
     fun useKeyword(keyword: String) {
-        onQueryChange(keyword)
+        _uiState.update { it.copy(query = keyword) }
+        submit()
     }
 
     fun clear() {
         searchJob?.cancel()
-        _uiState.update { it.copy(query = "", groups = emptyList(), searching = false) }
+        _uiState.update {
+            it.copy(query = "", groups = emptyList(), searching = false, searched = false)
+        }
     }
 
     fun clearHistory() {
         viewModelScope.launch { searchHistoryRepository.clear() }
-    }
-
-    private companion object {
-        const val DEBOUNCE_MS = 300L
     }
 }
