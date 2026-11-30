@@ -4,6 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.verastream.core.common.AppResult
+import com.verastream.core.datastore.SettingsRepository
 import com.verastream.core.model.DataError
 import com.verastream.core.model.PlaybackTarget
 import com.verastream.core.model.VodDetail
@@ -30,11 +31,15 @@ data class DetailUiState(
     val hasResume: Boolean get() = resume != null && (resume.positionMs > 0L || resume.episodeIndex > 0)
 }
 
+/** 外部播放所需的最终地址与目标播放器（空包名=系统默认选择器）。 */
+data class ExternalPlay(val url: String, val packageName: String)
+
 @HiltViewModel
 class DetailViewModel @Inject constructor(
     private val vodRepository: VodRepository,
     private val favoriteRepository: FavoriteRepository,
     private val historyRepository: HistoryRepository,
+    private val settingsRepository: SettingsRepository,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
@@ -122,5 +127,24 @@ class DetailViewModel @Inject constructor(
             episodeIndex = targetEpisode,
             positionMs = position,
         )
+    }
+
+    /**
+     * 解析外部播放地址：与内部播放走同一条解析链路，
+     * 成功后附带设置里选的外部播放器包名，由界面直接拉起。
+     */
+    suspend fun resolveExternal(fromResume: Boolean): AppResult<ExternalPlay> {
+        val target = buildTarget(null, fromResume = fromResume)
+            ?: return AppResult.Failure(DataError.Empty("详情尚未加载完成"))
+        return when (val result = vodRepository.resolvePlayback(target)) {
+            is AppResult.Failure -> result
+
+            is AppResult.Success -> {
+                val url = result.value.episode?.url
+                    ?: return AppResult.Failure(DataError.Empty("该分集没有可播放地址"))
+                val packageName = settingsRepository.current().externalPlayerPackage
+                AppResult.Success(ExternalPlay(url = url, packageName = packageName))
+            }
+        }
     }
 }

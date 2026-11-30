@@ -1,5 +1,8 @@
 package com.verastream.feature.detail
 
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
@@ -34,18 +38,22 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.verastream.core.common.AppResult
 import com.verastream.core.model.PlaybackTarget
 import com.verastream.core.model.VodDetail
 import com.verastream.core.ui.component.ErrorState
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,6 +64,33 @@ fun DetailScreen(
     viewModel: DetailViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    /** 解析出最终地址后拉起外部播放器：设置里选了就直达，没选弹系统选择器。 */
+    fun launchExternalPlay(fromResume: Boolean) {
+        scope.launch {
+            when (val result = viewModel.resolveExternal(fromResume)) {
+                is AppResult.Success -> {
+                    val play = result.value
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(Uri.parse(play.url), "video/*")
+                        if (play.packageName.isNotBlank()) setPackage(play.packageName)
+                    }
+                    runCatching { context.startActivity(intent) }
+                        .onFailure {
+                            Toast.makeText(context, "无法打开外部播放器", Toast.LENGTH_SHORT).show()
+                        }
+                }
+
+                is AppResult.Failure -> Toast.makeText(
+                    context,
+                    result.error.message ?: "解析播放地址失败",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -110,6 +145,9 @@ fun DetailScreen(
                     onPlayEpisode = { index -> viewModel.buildTarget(index, fromResume = false)?.let(onPlay) },
                     onResume = { viewModel.buildTarget(null, fromResume = true)?.let(onPlay) },
                     onPlayFirst = { viewModel.buildTarget(null, fromResume = false)?.let(onPlay) },
+                    onExternalPlay = { fromResume ->
+                        launchExternalPlay(fromResume)
+                    },
                 )
             }
         }
@@ -124,6 +162,7 @@ private fun DetailContent(
     onPlayEpisode: (Int) -> Unit,
     onResume: () -> Unit,
     onPlayFirst: () -> Unit,
+    onExternalPlay: (fromResume: Boolean) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -191,6 +230,16 @@ private fun DetailContent(
                     Icon(Icons.Filled.PlayArrow, contentDescription = null)
                     Text(
                         text = if (state.hasResume) "继续观看" else "开始播放",
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
+                }
+                OutlinedButton(
+                    onClick = { onExternalPlay(state.hasResume) },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Filled.OpenInNew, contentDescription = null)
+                    Text(
+                        text = "外部播放",
                         modifier = Modifier.padding(start = 6.dp),
                     )
                 }
