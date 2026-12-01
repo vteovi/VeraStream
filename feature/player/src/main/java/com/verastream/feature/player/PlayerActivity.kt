@@ -95,6 +95,9 @@ class PlayerActivity : FragmentActivity() {
                     onControlsChanged = engine.controller::setControlsVisible,
                     onRetry = engine.controller::retry,
                     onToggleOrientation = ::toggleOrientation,
+                    onEnterPip = ::enterPip,
+                    pipSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                        packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE),
                 )
             }
         }

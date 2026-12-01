@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.SkipNext
@@ -117,6 +118,9 @@ fun PlayerScreen(
     onControlsChanged: (Boolean) -> Unit,
     onRetry: () -> Unit,
     onToggleOrientation: () -> Unit,
+    onEnterPip: () -> Unit,
+    /** 系统是否支持画中画，不支持时不显示按钮。 */
+    pipSupported: Boolean,
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -408,6 +412,15 @@ fun PlayerScreen(
                             },
                             modifier = Modifier.size(48.dp),
                         )
+                    }
+                    if (pipSupported) {
+                        IconButton(onClick = onEnterPip) {
+                            Icon(
+                                imageVector = Icons.Filled.PictureInPictureAlt,
+                                contentDescription = "画中画",
+                                tint = Color.White,
+                            )
+                        }
                     }
                     IconButton(onClick = onToggleOrientation) {
                         Icon(Icons.Filled.ScreenRotation, contentDescription = "旋转屏幕", tint = Color.White)
