@@ -5,6 +5,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -49,12 +50,19 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -257,9 +265,35 @@ private fun DetailContent(
             } else {
                 2f / 3f
             }
-            Column(Modifier.fillMaxWidth()) {
-                // 海报单独占一行、居中放大展示
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val shape = RoundedCornerShape(14.dp)
+            Box(Modifier.fillMaxWidth()) {
+                // 氛围背景：把海报放大虚化铺满整块头部，再压一层渐变遮罩，
+                // 文字和海报本身都清晰可读（低版本系统不支持模糊时会退化成压暗的背景）
+                Image(
+                    painter = posterPainter,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .alpha(0.5f)
+                        .blur(28.dp),
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to MaterialTheme.colorScheme.background.copy(alpha = 0.5f),
+                                0.55f to MaterialTheme.colorScheme.background.copy(alpha = 0.9f),
+                                1f to MaterialTheme.colorScheme.background,
+                            ),
+                        ),
+                )
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Image(
                         painter = posterPainter,
                         contentDescription = detail.summary.name,
@@ -267,19 +301,18 @@ private fun DetailContent(
                         modifier = Modifier
                             .width(200.dp)
                             .aspectRatio(posterRatio)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                            .shadow(20.dp, shape)
+                            .clip(shape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .border(1.dp, Color.White.copy(alpha = 0.15f), shape),
                     )
-                }
-                // 影片名称等信息放在海报下方
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
                     Text(
                         text = detail.summary.name,
                         style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onBackground,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp),
                     )
                     Text(
                         text = listOfNotNull(
@@ -295,6 +328,12 @@ private fun DetailContent(
                             text = remarks,
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .background(
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                    RoundedCornerShape(50),
+                                )
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
                     Text(
