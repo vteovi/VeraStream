@@ -94,7 +94,9 @@ class SourcesViewModel @Inject constructor(
             _uiState.update { it.copy(busy = true, message = null) }
             val checked = sourceRepository.checkAll()
             val ok = checked.count { it.health.name == "OK" }
-            _uiState.update { it.copy(busy = false, message = "检测完成：$ok/${checked.size} 个源可用") }
+            _uiState.update {
+                it.copy(busy = false, message = "检测完成：$ok/${checked.size} 个源可用，已同步启用开关")
+            }
         }
     }
 
