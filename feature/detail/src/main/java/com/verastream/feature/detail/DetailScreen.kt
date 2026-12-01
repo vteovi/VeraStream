@@ -257,22 +257,23 @@ private fun DetailContent(
             } else {
                 2f / 3f
             }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Image(
-                    painter = posterPainter,
-                    contentDescription = detail.summary.name,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .width(112.dp)
-                        .aspectRatio(posterRatio)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                )
+            Column(Modifier.fillMaxWidth()) {
+                // 海报单独占一行、居中放大展示
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Image(
+                        painter = posterPainter,
+                        contentDescription = detail.summary.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .width(200.dp)
+                            .aspectRatio(posterRatio)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                    )
+                }
+                // 影片名称等信息放在海报下方
                 Column(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
