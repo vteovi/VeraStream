@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -189,6 +191,7 @@ fun DetailScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DetailContent(
     detail: VodDetail,
@@ -327,33 +330,43 @@ private fun DetailContent(
                         textAlign = TextAlign.Center,
                         modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp),
                     )
-                    Text(
-                        text = listOfNotNull(
-                            detail.summary.year,
-                            detail.summary.area,
-                            detail.summary.typeName,
-                        ).joinToString(" · ").ifBlank { "未知" },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    detail.summary.remarks?.let { remarks ->
+                    // 信息合并成一排：年份/地区/类型 + 更新备注 + 来源，
+                    // 窄屏放不下时自动折到第二排，大屏正好一行
+                    FlowRow(
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         Text(
-                            text = remarks,
+                            text = listOfNotNull(
+                                detail.summary.year,
+                                detail.summary.area,
+                                detail.summary.typeName,
+                            ).joinToString(" · ").ifBlank { "未知" },
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .background(
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                                    RoundedCornerShape(50),
-                                )
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        detail.summary.remarks?.let { remarks ->
+                            Text(
+                                text = remarks,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .background(
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                        RoundedCornerShape(50),
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 3.dp),
+                            )
+                        }
+                        Text(
+                            text = "来源：${detail.summary.sourceName}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Text(
-                        text = "来源：${detail.summary.sourceName}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
         }
