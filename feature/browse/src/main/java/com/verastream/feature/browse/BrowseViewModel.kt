@@ -29,6 +29,8 @@ data class BrowseUiState(
     val error: DataError? = null,
     /** 海报尺寸档位（PosterSize 的 name），持久化在设置里。 */
     val posterSize: String = "SMALL",
+    /** 该源上次用的显示模式（BrowseLayout 的 name），按源持久化。 */
+    val layout: String = "Poster",
 )
 
 @HiltViewModel
@@ -68,6 +70,18 @@ class BrowseViewModel @Inject constructor(
                 _uiState.update { it.copy(posterSize = settings.posterSize) }
             }
         }
+        // 显示模式按源记忆：每个源可以是竖版/横版/瀑布流
+        viewModelScope.launch {
+            settingsRepository.browseLayout(sourceId).collect { name ->
+                if (name != null) _uiState.update { it.copy(layout = name) }
+            }
+        }
+    }
+
+    /** 切换该源的显示模式并持久化。 */
+    fun setLayout(layoutName: String) {
+        _uiState.update { it.copy(layout = layoutName) }
+        viewModelScope.launch { settingsRepository.setBrowseLayout(sourceId, layoutName) }
     }
 
     /** 切换海报尺寸并持久化。 */
@@ -81,19 +95,22 @@ class BrowseViewModel @Inject constructor(
             _uiState.update { it.copy(loading = true, error = null) }
             when (val result = vodRepository.categories(sourceId)) {
                 is AppResult.Success -> {
-                    val categories = result.value
-                    val selected = _uiState.value.selectedTypeId
-                        ?: categories.firstOrNull()?.typeId
-                    _uiState.update { it.copy(categories = categories, selectedTypeId = selected) }
+                    // 默认停在"最新"（不带分类参数），而不是第一个分类
+                    _uiState.update { it.copy(categories = result.value) }
                     loadPage(reset = true)
                 }
 
-                is AppResult.Failure -> _uiState.update { it.copy(loading = false, error = result.error) }
+                // 分类接口失败不阻塞浏览，"最新"列表照常加载
+                is AppResult.Failure -> {
+                    _uiState.update { it.copy(categories = emptyList()) }
+                    loadPage(reset = true)
+                }
             }
         }
     }
 
-    fun selectCategory(typeId: String) {
+    /** 支持 null（"最新"标签）；乐观更新选中项并带上分类缓存。 */
+    fun selectCategory(typeId: String?) {
         if (_uiState.value.selectedTypeId == typeId) return
         val cached = pageCache[cacheKey(typeId)]
         if (cached != null) {

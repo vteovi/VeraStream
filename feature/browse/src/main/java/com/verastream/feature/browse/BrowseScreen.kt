@@ -58,7 +58,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -93,14 +92,19 @@ fun BrowseScreen(
     val staggeredState = rememberLazyStaggeredGridState()
     val chipState = rememberLazyListState()
     val categories = state.categories
-    var layout by rememberSaveable { mutableStateOf(BrowseLayout.Poster) }
+    // 显示模式按源记忆，从设置里读回来
+    val layout = BrowseLayout.entries.firstOrNull { it.name == state.layout } ?: BrowseLayout.Poster
     var showSizeMenu by remember { mutableStateOf(false) }
     // 海报尺寸持久化在设置里，换分类/重进应用都沿用
     val posterSize = PosterSize.entries.firstOrNull { it.name == state.posterSize } ?: PosterSize.Small
+    // 标签栏最前面固定有"最新"（不带分类参数），后面才是源返回的分类
+    val tabs = remember(categories) {
+        listOf<Pair<String?, String>>(null to "最新") + categories.map { it.typeId to it.name }
+    }
 
     // 手势回调里要用到最新状态，避免重启 pointerInput 打断正在进行的滑动
     val latestState by rememberUpdatedState(state)
-    val latestCategories by rememberUpdatedState(categories)
+    val latestTabs by rememberUpdatedState(tabs)
 
     // 接近底部就续载。只有"用户正在滑动"或"内容还撑不满屏幕（滚不动）"时才触发：
     // 前者是正常的滚到底翻页，后者解决宽屏上一页正好铺满、列表无法滚动导致永远不加载的问题。
@@ -129,8 +133,8 @@ fun BrowseScreen(
     }
 
     // 切换分类后：选中标签居中（LazyList 在首尾会自然夹在边缘），内容回到顶部
-    LaunchedEffect(state.selectedTypeId, categories.size) {
-        val index = categories.indexOfFirst { it.typeId == state.selectedTypeId }
+    LaunchedEffect(state.selectedTypeId, tabs.size) {
+        val index = tabs.indexOfFirst { it.first == state.selectedTypeId }
         if (index < 0) return@LaunchedEffect
         if (chipState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
             chipState.animateScrollToItem(index)
@@ -168,11 +172,13 @@ fun BrowseScreen(
                                 .clip(CircleShape)
                                 .combinedClickable(
                                     onClick = {
-                                        layout = when (layout) {
-                                            BrowseLayout.Poster -> BrowseLayout.Landscape
-                                            BrowseLayout.Landscape -> BrowseLayout.Waterfall
-                                            BrowseLayout.Waterfall -> BrowseLayout.Poster
-                                        }
+                                        viewModel.setLayout(
+                                            when (layout) {
+                                                BrowseLayout.Poster -> BrowseLayout.Landscape
+                                                BrowseLayout.Landscape -> BrowseLayout.Waterfall
+                                                BrowseLayout.Waterfall -> BrowseLayout.Poster
+                                            }.name,
+                                        )
                                     },
                                     onLongClick = { showSizeMenu = true },
                                 ),
@@ -216,19 +222,17 @@ fun BrowseScreen(
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            if (categories.isNotEmpty()) {
-                LazyRow(
-                    state = chipState,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(categories, key = { it.typeId }) { category ->
-                        FilterChip(
-                            selected = category.typeId == state.selectedTypeId,
-                            onClick = { viewModel.selectCategory(category.typeId) },
-                            label = { Text(category.name) },
-                        )
-                    }
+            LazyRow(
+                state = chipState,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(tabs, key = { it.first ?: "latest" }) { tab ->
+                    FilterChip(
+                        selected = tab.first == state.selectedTypeId,
+                        onClick = { viewModel.selectCategory(tab.first) },
+                        label = { Text(tab.second) },
+                    )
                 }
             }
 
@@ -239,8 +243,8 @@ fun BrowseScreen(
                     // 内容区左右滑动切换分类。
                     // 在 Initial 阶段先判定方向：横向由这里消费（避免被列表竖向滚动抢走导致"滑了没反应"），
                     // 竖向则不消费，交给列表正常滚动。
-                    .pointerInput(categories.size) {
-                        if (categories.size < 2) return@pointerInput
+                    .pointerInput(tabs.size) {
+                        if (tabs.size < 2) return@pointerInput
                         val slop = viewConfiguration.touchSlop * 1.5f
                         awaitEachGesture {
                             val down = awaitFirstDown(
@@ -268,12 +272,12 @@ fun BrowseScreen(
                                 if (horizontal) {
                                     change.consume()
                                     if (abs(totalX) >= size.width * SWIPE_THRESHOLD_FRACTION) {
-                                        val list = latestCategories
-                                        val current = list.indexOfFirst { it.typeId == latestState.selectedTypeId }
+                                        val list = latestTabs
+                                        val current = list.indexOfFirst { it.first == latestState.selectedTypeId }
                                         val target = if (totalX < 0f) current + 1 else current - 1
                                         totalX = 0f
                                         if (current >= 0 && target in list.indices) {
-                                            viewModel.selectCategory(list[target].typeId)
+                                            viewModel.selectCategory(list[target].first)
                                         }
                                     }
                                 }

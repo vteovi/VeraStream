@@ -99,6 +99,17 @@ class SettingsRepository @Inject constructor(
     /** 记住分类页选的海报尺寸，换分类/重进应用都沿用。 */
     suspend fun setPosterSize(value: String) = edit { it[Keys.posterSize] = value }
 
+    /** 每个源的分类页显示模式（Poster / Landscape / Waterfall），按源独立记忆。 */
+    fun browseLayout(sourceId: Long): Flow<String?> = context.settingsDataStore.data
+        .catch { error ->
+            if (error is IOException) emit(emptyPreferences()) else throw error
+        }
+        .map { it[browseLayoutKey(sourceId)] }
+
+    suspend fun setBrowseLayout(sourceId: Long, value: String) = edit { it[browseLayoutKey(sourceId)] = value }
+
+    private fun browseLayoutKey(sourceId: Long) = stringPreferencesKey("browse_layout_$sourceId")
+
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.settingsDataStore.edit(block)
     }
