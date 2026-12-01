@@ -101,19 +101,29 @@ fun BrowseScreen(
     val latestState by rememberUpdatedState(state)
     val latestCategories by rememberUpdatedState(categories)
 
-    // 接近底部就续载。这里盯的是"最后可见项下标"而不是滚动事件：
-    // 宽屏上一页 10 条正好铺满屏幕、列表根本滚不动时，也能自动继续加载。
+    // 接近底部就续载。只有"用户正在滑动"或"内容还撑不满屏幕（滚不动）"时才触发：
+    // 前者是正常的滚到底翻页，后者解决宽屏上一页正好铺满、列表无法滚动导致永远不加载的问题。
+    // 如果只要接近底部就加载，列表会在用户停在底部时连续追加许多页，回顶就要滑很久。
     LaunchedEffect(layout) {
         snapshotFlow {
             if (layout == BrowseLayout.Waterfall) {
-                staggeredState.layoutInfo.totalItemsCount to
-                    (staggeredState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1)
+                LoadMoreSignal(
+                    total = staggeredState.layoutInfo.totalItemsCount,
+                    lastVisible = staggeredState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1,
+                    canScroll = staggeredState.canScrollForward,
+                    scrolling = staggeredState.isScrollInProgress,
+                )
             } else {
-                gridState.layoutInfo.totalItemsCount to
-                    (gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1)
+                LoadMoreSignal(
+                    total = gridState.layoutInfo.totalItemsCount,
+                    lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1,
+                    canScroll = gridState.canScrollForward,
+                    scrolling = gridState.isScrollInProgress,
+                )
             }
-        }.collect { (total, lastVisible) ->
-            if (total > 0 && lastVisible >= total - 6) viewModel.loadMore()
+        }.collect { signal ->
+            val nearEnd = signal.total > 0 && signal.lastVisible >= signal.total - 6
+            if (nearEnd && (signal.scrolling || !signal.canScroll)) viewModel.loadMore()
         }
     }
 
@@ -375,6 +385,14 @@ private const val SWIPE_THRESHOLD_FRACTION = 0.15f
 
 /** 分类页的展示方式。 */
 private enum class BrowseLayout { Poster, Landscape, Waterfall }
+
+/** 续载判断用的布局快照。 */
+private data class LoadMoreSignal(
+    val total: Int,
+    val lastVisible: Int,
+    val canScroll: Boolean,
+    val scrolling: Boolean,
+)
 
 /** 海报尺寸档位：每列目标宽度随之变化，列数按屏宽自动换算。 */
 private enum class PosterSize(
