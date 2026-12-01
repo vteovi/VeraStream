@@ -16,6 +16,8 @@ data class AppSettings(
     val maxSearchSources: Int = 30,
     /** 外部播放器包名，空字符串表示用系统默认（每次弹选择器）。 */
     val externalPlayerPackage: String = "",
+    /** 详情页是否默认走外部播放器（开关状态持久化）。 */
+    val useExternalPlayer: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_USER_AGENT =

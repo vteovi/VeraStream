@@ -53,6 +53,11 @@ class DetailViewModel @Inject constructor(
 
     init {
         load()
+        // 内/外部播放开关是全局设置，进入详情页时沿用上次的选择
+        viewModelScope.launch {
+            val settings = settingsRepository.current()
+            _uiState.update { it.copy(useExternalPlayer = settings.useExternalPlayer) }
+        }
         viewModelScope.launch {
             favoriteRepository.observeIsFavorite(sourceId, vodId).collect { isFavorite ->
                 _uiState.update { it.copy(isFavorite = isFavorite) }
@@ -95,9 +100,10 @@ class DetailViewModel @Inject constructor(
         _uiState.update { it.copy(selectedLine = index) }
     }
 
-    /** 切换内/外部播放：开启后开始播放与选集都交给外部播放器。 */
+    /** 切换内/外部播放：开启后开始播放与选集都交给外部播放器，并记住这次选择。 */
     fun setUseExternalPlayer(enabled: Boolean) {
         _uiState.update { it.copy(useExternalPlayer = enabled) }
+        viewModelScope.launch { settingsRepository.setUseExternalPlayer(enabled) }
     }
 
     /**
