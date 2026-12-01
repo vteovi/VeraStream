@@ -2,6 +2,7 @@ package com.verastream.feature.library
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -52,6 +54,10 @@ import com.verastream.core.model.Favorite
 import com.verastream.core.model.WatchHistoryEntry
 import com.verastream.core.ui.component.EmptyState
 import com.verastream.core.ui.component.PosterCard
+import kotlin.math.abs
+
+/** 左右滑动超过屏宽这个比例才切换"收藏 / 历史"，避免误触。 */
+private const val TAB_SWIPE_THRESHOLD_FRACTION = 0.15f
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -91,13 +97,34 @@ fun LibraryScreen(
             }
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                // 左右滑动在"收藏 / 历史"之间切换；竖向滚动仍交给列表
+                .pointerInput(Unit) {
+                    var dragX = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { dragX = 0f },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            dragX += dragAmount
+                        },
+                        onDragEnd = {
+                            if (abs(dragX) >= size.width * TAB_SWIPE_THRESHOLD_FRACTION) {
+                                tab = if (dragX < 0f) 1 else 0
+                            }
+                        },
+                    )
+                },
+        ) {
             if (tab == 0) {
                 if (state.favorites.isEmpty()) {
                     EmptyState("还没有收藏任何影片")
                 } else {
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
+                        // 卡片宽度与首页海报接近（约 110dp），宽屏自动增加列数
+                        columns = GridCells.Adaptive(104.dp),
                         contentPadding = PaddingValues(16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
