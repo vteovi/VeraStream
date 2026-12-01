@@ -5,6 +5,8 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +19,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -38,12 +42,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,7 +64,11 @@ import com.verastream.core.common.AppResult
 import com.verastream.core.model.PlaybackTarget
 import com.verastream.core.model.VodDetail
 import com.verastream.core.ui.component.ErrorState
+import kotlin.math.abs
 import kotlinx.coroutines.launch
+
+/** 详情页左右滑动切换播放线路：横向位移超过屏宽这个比例才切换，避免误触。 */
+private const val LINE_SWIPE_THRESHOLD_FRACTION = 0.18f
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -174,11 +187,65 @@ private fun DetailContent(
     onPlayEpisode: (Int) -> Unit,
     onPlayMain: () -> Unit,
 ) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+    val lineCount = detail.lines.size
+    val lineChipState = rememberLazyListState()
+    val latestLine by rememberUpdatedState(state.selectedLine)
+
+    // 选中的线路标签保证在可视区内，不被挤出屏幕
+    LaunchedEffect(state.selectedLine, lineCount) {
+        if (lineCount <= 1) return@LaunchedEffect
+        if (lineChipState.layoutInfo.visibleItemsInfo.none { it.index == state.selectedLine }) {
+            lineChipState.animateScrollToItem(state.selectedLine)
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            // 左右滑动切换播放线路。用 Main 阶段并在子组件已消费时退出：
+            // 竖向滚动、线路/选集横向列表的拖动仍由子组件处理，不会被这里抢走。
+            .pointerInput(lineCount) {
+                if (lineCount <= 1) return@pointerInput
+                val slop = viewConfiguration.touchSlop * 1.5f
+                awaitEachGesture {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Main,
+                    )
+                    var totalX = 0f
+                    var totalY = 0f
+                    var horizontal = false
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        if (!horizontal && change.isConsumed) break
+                        totalX += change.positionChange().x
+                        totalY += change.positionChange().y
+                        if (!horizontal) {
+                            if (abs(totalX) > slop && abs(totalX) >= abs(totalY) * 0.8f) {
+                                horizontal = true
+                            } else if (abs(totalY) > slop * 2f && abs(totalY) > abs(totalX)) {
+                                break
+                            }
+                        }
+                        if (horizontal) {
+                            change.consume()
+                            if (abs(totalX) >= size.width * LINE_SWIPE_THRESHOLD_FRACTION) {
+                                val target = if (totalX < 0f) latestLine + 1 else latestLine - 1
+                                totalX = 0f
+                                if (target in 0 until lineCount) onSelectLine(target)
+                            }
+                        }
+                    }
+                }
+            },
     ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
         item {
             // 海报按图片真实比例展示，不做 2:3 固定裁切；加载完成前先用 2:3 占位
             val posterPainter = rememberAsyncImagePainter(model = detail.summary.pic)
@@ -305,15 +372,16 @@ private fun DetailContent(
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
-                    Row(
+                    LazyRow(
+                        state = lineChipState,
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        detail.lines.forEachIndexed { index, line ->
+                        items(detail.lines.size) { index ->
                             FilterChip(
                                 selected = index == state.selectedLine,
                                 onClick = { onSelectLine(index) },
-                                label = { Text(line.name) },
+                                label = { Text(detail.lines[index].name) },
                             )
                         }
                     }
@@ -331,7 +399,8 @@ private fun DetailContent(
         }
 
         val episodes = detail.lines.getOrNull(state.selectedLine)?.episodes.orEmpty()
-        items(episodes.chunked(4)) { row ->
+        // 每行 3 个：综艺按日期命名的分集文字较长，4 个一行显示不全
+        items(episodes.chunked(3)) { row ->
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -341,7 +410,7 @@ private fun DetailContent(
                         onClick = { onPlayEpisode(episode.index - 1) },
                         enabled = episode.playable,
                         modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                     ) {
                         Text(
                             text = episode.name,
@@ -351,7 +420,7 @@ private fun DetailContent(
                         )
                     }
                 }
-                repeat(4 - row.size) {
+                repeat(3 - row.size) {
                     Box(Modifier.weight(1f).height(1.dp))
                 }
             }
@@ -367,5 +436,6 @@ private fun DetailContent(
                 )
             }
         }
+    }
     }
 }
