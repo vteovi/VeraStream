@@ -189,6 +189,19 @@ class PlayerController(
         _state.update { it.copy(speed = speed) }
     }
 
+    /** 长按画面时临时倍速播放，松手恢复用户设定的倍速。 */
+    fun startSpeedBoost() {
+        if (_state.value.boosting) return
+        player?.setPlaybackSpeed(BOOST_SPEED)
+        _state.update { it.copy(boosting = true) }
+    }
+
+    fun stopSpeedBoost() {
+        if (!_state.value.boosting) return
+        player?.setPlaybackSpeed(_state.value.speed)
+        _state.update { it.copy(boosting = false) }
+    }
+
     fun selectLine(index: Int) {
         val target = _state.value.detail ?: return
         if (index !in target.lines.indices) return
@@ -334,5 +347,7 @@ class PlayerController(
     private companion object {
         const val PROGRESS_INTERVAL_MS = 500L
         const val SAVE_INTERVAL_MS = 5_000L
+        /** 长按临时倍速。 */
+        const val BOOST_SPEED = 2f
     }
 }

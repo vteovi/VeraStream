@@ -106,6 +106,8 @@ fun PlayerScreen(
     state: PlayerUiState,
     onBack: () -> Unit,
     onTogglePlay: () -> Unit,
+    onSpeedBoostStart: () -> Unit,
+    onSpeedBoostEnd: () -> Unit,
     onSeek: (Long) -> Unit,
     onNextEpisode: () -> Unit,
     onSelectEpisode: (Int) -> Unit,
@@ -175,6 +177,12 @@ fun PlayerScreen(
                                 playPauseFlash = latestState.playing
                                 onTogglePlay()
                             },
+                            // 长按临时 2 倍速，松手恢复
+                            onLongPress = { onSpeedBoostStart() },
+                            onPress = {
+                                tryAwaitRelease()
+                                onSpeedBoostEnd()
+                            },
                         )
                     }
                     .pointerInput(Unit) {
@@ -182,21 +190,33 @@ fun PlayerScreen(
                         var startX = 0f
                         var seekTarget = 0L
                         var accumulated = 0f
+                        // 累计位移：手指刚开始可能斜着动，按压过一段距离再判定方向更稳
+                        var totalDx = 0f
+                        var totalDy = 0f
 
                         detectDragGestures(
                             onDragStart = { offset ->
                                 startX = offset.x
                                 seekTarget = latestState.positionMs
                                 accumulated = 0f
+                                totalDx = 0f
+                                totalDy = 0f
                                 mode = DRAG_NONE
                             },
                             onDrag = { change, dragAmount ->
                                 change.consume()
+                                totalDx += dragAmount.x
+                                totalDy += dragAmount.y
                                 if (mode == DRAG_NONE) {
                                     mode = when {
-                                        abs(dragAmount.x) > abs(dragAmount.y) -> DRAG_SEEK
-                                        startX < size.width / 2f -> DRAG_BRIGHTNESS
-                                        else -> DRAG_VOLUME
+                                        abs(totalDx) > abs(totalDy) &&
+                                            abs(totalDx) > size.width / 30f -> DRAG_SEEK
+
+                                        abs(totalDy) > abs(totalDx) &&
+                                            abs(totalDy) > size.height / 60f ->
+                                            if (startX < size.width / 2f) DRAG_BRIGHTNESS else DRAG_VOLUME
+
+                                        else -> DRAG_NONE
                                     }
                                 }
                                 when (mode) {
@@ -268,6 +288,30 @@ fun PlayerScreen(
                         text = (if (deltaMs >= 0) "+" else "-") + formatPlaybackPosition(abs(deltaMs)),
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White.copy(alpha = 0.75f),
+                    )
+                }
+            }
+
+            // 长按临时倍速提示
+            if (state.boosting && seekPreview < 0L) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .background(Color(0xCC000000), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.FastForward,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "${BOOST_SPEED_LABEL} 倍速播放中",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
                     )
                 }
             }
@@ -493,6 +537,7 @@ fun PlayerScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     GestureHelpLine("单击", "显示 / 隐藏控件")
                     GestureHelpLine("双击", "暂停 / 播放")
+                    GestureHelpLine("长按", "2 倍速快进，松手恢复")
                     GestureHelpLine("左右滑动", "调节播放进度")
                     GestureHelpLine("左侧上下滑动", "调节亮度")
                     GestureHelpLine("右侧上下滑动", "调节音量")
@@ -662,6 +707,9 @@ private fun VeraProgressBar(
 }
 
 private const val SEEK_SPAN_MS = 90_000f
+
+/** 长按临时倍速的显示文案。 */
+private const val BOOST_SPEED_LABEL = "2.0x"
 
 /** 亮度/音量提示在停止操作后保留多久。 */
 private const val HUD_LINGER_MS = 700L

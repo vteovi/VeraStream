@@ -22,6 +22,8 @@ data class PlayerUiState(
     /** 已缓冲到的位置，进度条上画缓冲段。 */
     val bufferedMs: Long = 0L,
     val speed: Float = 1f,
+    /** 正在长按临时倍速播放。 */
+    val boosting: Boolean = false,
     val controlsVisible: Boolean = true,
     val locked: Boolean = false,
     /** 处于画中画模式，此时不显示任何自绘控件。 */

@@ -84,6 +84,8 @@ class PlayerActivity : FragmentActivity() {
                     state = state,
                     onBack = { finish() },
                     onTogglePlay = engine.controller::togglePlay,
+                    onSpeedBoostStart = engine.controller::startSpeedBoost,
+                    onSpeedBoostEnd = engine.controller::stopSpeedBoost,
                     onSeek = engine.controller::seekTo,
                     onNextEpisode = engine.controller::playNextEpisode,
                     onSelectEpisode = engine.controller::selectEpisode,
