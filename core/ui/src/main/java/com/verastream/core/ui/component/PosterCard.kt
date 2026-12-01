@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 
-/** 竖版海报卡片，首页、搜索、收藏、历史共用。[width] 传 null 表示宽度自适应（跟随外层约束）。 */
+/** 海报卡片，首页、搜索、收藏、历史共用。[width] 传 null 表示宽度自适应（跟随外层约束）。 */
 @Composable
 fun PosterCard(
     title: String,
@@ -32,6 +32,8 @@ fun PosterCard(
     subtitle: String? = null,
     cornerText: String? = null,
     width: Dp? = 112.dp,
+    /** 图片宽高比：默认 2:3 竖版；横版传 16:10，瀑布流可传不同值形成错落。 */
+    aspectRatio: Float = 2f / 3f,
     onClick: () -> Unit,
 ) {
     Column(
@@ -42,7 +44,7 @@ fun PosterCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(2f / 3f)
+                .aspectRatio(aspectRatio)
                 .clip(RoundedCornerShape(10.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         ) {
@@ -50,7 +52,7 @@ fun PosterCard(
                 model = posterUrl,
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f),
+                modifier = Modifier.fillMaxWidth().aspectRatio(aspectRatio),
             )
             if (!cornerText.isNullOrBlank()) {
                 Text(
