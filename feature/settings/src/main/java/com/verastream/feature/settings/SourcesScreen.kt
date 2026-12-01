@@ -2,7 +2,10 @@ package com.verastream.feature.settings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,11 +22,14 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.HealthAndSafety
+import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -238,6 +244,7 @@ fun SourcesScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SourceCard(
     source: Source,
@@ -246,9 +253,18 @@ private fun SourceCard(
     onCheck: () -> Unit,
     onMoveTop: () -> Unit,
 ) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    ) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Box {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                // 长按弹出操作菜单：移到最前 / 删除
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = { menuOpen = true },
+                ),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -300,23 +316,40 @@ private fun SourceCard(
                     }
                 }
             }
-            TextButton(onClick = onCheck) { Text("检测") }
-            // 移到最前：单纯的排序动作，不是开关
-            IconButton(onClick = onMoveTop, modifier = Modifier.size(36.dp)) {
+            // 检测：用图标代替文字按钮
+            IconButton(onClick = onCheck, modifier = Modifier.size(36.dp)) {
                 Icon(
-                    imageVector = Icons.Filled.VerticalAlignTop,
-                    contentDescription = "移到最前",
+                    imageVector = Icons.Filled.NetworkCheck,
+                    contentDescription = "检测",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Switch(checked = source.enabled, onCheckedChange = onToggle)
-            IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = Icons.Filled.Delete,
-                    contentDescription = "删除",
-                    tint = MaterialTheme.colorScheme.error,
-                )
             }
+        }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            DropdownMenuItem(
+                text = { Text("移到最前") },
+                leadingIcon = { Icon(Icons.Filled.VerticalAlignTop, contentDescription = null) },
+                onClick = {
+                    menuOpen = false
+                    onMoveTop()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("删除", color = MaterialTheme.colorScheme.error) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Delete,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                },
+                onClick = {
+                    menuOpen = false
+                    onDelete()
+                },
+            )
         }
     }
 }
