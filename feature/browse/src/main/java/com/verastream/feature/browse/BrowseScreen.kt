@@ -55,6 +55,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -73,11 +74,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.SingletonImageLoader
+import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
 import com.verastream.core.ui.component.EmptyState
 import com.verastream.core.ui.component.ErrorState
 import com.verastream.core.ui.component.PosterCard
 import kotlin.math.abs
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -97,6 +104,40 @@ fun BrowseScreen(
     var showSizeMenu by remember { mutableStateOf(false) }
     // 海报尺寸持久化在设置里，换分类/重进应用都沿用
     val posterSize = PosterSize.entries.firstOrNull { it.name == state.posterSize } ?: PosterSize.Small
+    // 瀑布流用的图片宽高比缓存（按图片地址），避免卡片滚到眼前时才开始变高
+    val ratioCache = remember { mutableStateMapOf<String, Float>() }
+    val platformContext = LocalPlatformContext.current
+
+    // 预取本页海报尺寸：瀑布流一开始就按最终高度排版，
+    // 否则往上滑时旧卡片陆续变高，内容被不断推下去，看着就像永远滑不到顶
+    LaunchedEffect(state.items, layout) {
+        if (layout != BrowseLayout.Waterfall) return@LaunchedEffect
+        val pending = state.items.mapNotNull { it.pic }
+            .filter { it.isNotBlank() && it !in ratioCache }
+        if (pending.isEmpty()) return@LaunchedEffect
+        val loader = SingletonImageLoader.get(platformContext)
+        // 每批 4 个并发，避免一次发起几十个请求
+        pending.chunked(4).forEach { chunk ->
+            coroutineScope {
+                chunk.forEach { url ->
+                    launch {
+                        val request = ImageRequest.Builder(platformContext)
+                            .data(url)
+                            .size(240)
+                            .build()
+                        val result = runCatching { loader.execute(request) }.getOrNull()
+                        if (result is SuccessResult) {
+                            val width = result.image.width
+                            val height = result.image.height
+                            if (width > 0 && height > 0) {
+                                ratioCache[url] = width.toFloat() / height
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     // 标签栏最前面固定有"最新"（不带分类参数），后面才是源返回的分类
     val tabs = remember(categories) {
         listOf<Pair<String?, String>>(null to "最新") + categories.map { it.typeId to it.name }
@@ -364,6 +405,11 @@ fun BrowseScreen(
                                             title = vod.name,
                                             posterUrl = vod.pic,
                                             subtitle = vod.remarks,
+                                            ratio = ratioCache[vod.pic.orEmpty()],
+                                            onRatioResolved = { resolved ->
+                                                val key = vod.pic.orEmpty()
+                                                if (key.isNotEmpty()) ratioCache[key] = resolved
+                                            },
                                             onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
                                         )
                                     }
@@ -415,27 +461,35 @@ private enum class PosterSize(
 
 /**
  * 瀑布流卡片：图片按真实比例展示、不裁剪，图片高度自然不同形成错落。
- * 图片还没下载完时先用 2:3 占位，拿到尺寸后撑成实际比例。
+ * [ratio] 是提前取好的宽高比：尽量一开始就按最终高度排版，
+ * 否则卡片滚到眼前才变高，会把上面的内容不断往下推，出现"怎么滑都到不了顶"。
  */
 @Composable
 private fun WaterfallCard(
     title: String,
     posterUrl: String?,
     subtitle: String?,
+    ratio: Float?,
+    onRatioResolved: (Float) -> Unit,
     onClick: () -> Unit,
 ) {
     val painter = rememberAsyncImagePainter(model = posterUrl)
     val intrinsic = painter.intrinsicSize
-    val ratio = if (intrinsic.isSpecified && intrinsic.width > 0f && intrinsic.height > 0f) {
+    val measured = if (intrinsic.isSpecified && intrinsic.width > 0f && intrinsic.height > 0f) {
         intrinsic.width / intrinsic.height
     } else {
-        2f / 3f
+        null
     }
+    // 预取没命中时，用真实加载到的尺寸兜底并记进缓存，下次不再变
+    LaunchedEffect(measured) {
+        if (ratio == null && measured != null) onRatioResolved(measured)
+    }
+    val effective = ratio ?: measured ?: (2f / 3f)
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(ratio)
+                .aspectRatio(effective)
                 .clip(RoundedCornerShape(10.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         ) {
