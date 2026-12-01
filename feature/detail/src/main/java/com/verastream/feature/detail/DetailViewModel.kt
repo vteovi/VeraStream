@@ -27,6 +27,8 @@ data class DetailUiState(
     val isFavorite: Boolean = false,
     val resume: WatchHistoryEntry? = null,
     val selectedLine: Int = 0,
+    /** 是否改用外部播放器：开启后"开始播放"与选集都走外部播放。 */
+    val useExternalPlayer: Boolean = false,
 ) {
     val hasResume: Boolean get() = resume != null && (resume.positionMs > 0L || resume.episodeIndex > 0)
 }
@@ -93,6 +95,11 @@ class DetailViewModel @Inject constructor(
         _uiState.update { it.copy(selectedLine = index) }
     }
 
+    /** 切换内/外部播放：开启后开始播放与选集都交给外部播放器。 */
+    fun setUseExternalPlayer(enabled: Boolean) {
+        _uiState.update { it.copy(useExternalPlayer = enabled) }
+    }
+
     /**
      * 选出默认线路：m3u8 线路兼容性最好，优先选中；
      * 没有 m3u8 时沿用指定线路（如上次观看的），它不可播再回退到第一条可播放的，
@@ -149,9 +156,10 @@ class DetailViewModel @Inject constructor(
     /**
      * 解析外部播放地址：与内部播放走同一条解析链路，
      * 成功后附带设置里选的外部播放器包名，由界面直接拉起。
+     * [episodeIndex] 为空表示播放/继续当前集。
      */
-    suspend fun resolveExternal(fromResume: Boolean): AppResult<ExternalPlay> {
-        val target = buildTarget(null, fromResume = fromResume)
+    suspend fun resolveExternal(episodeIndex: Int?, fromResume: Boolean): AppResult<ExternalPlay> {
+        val target = buildTarget(episodeIndex, fromResume = fromResume)
             ?: return AppResult.Failure(DataError.Empty("详情尚未加载完成"))
         return when (val result = vodRepository.resolvePlayback(target)) {
             is AppResult.Failure -> result

@@ -21,7 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
@@ -33,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -68,9 +68,9 @@ fun DetailScreen(
     val scope = rememberCoroutineScope()
 
     /** 解析出最终地址后拉起外部播放器：设置里选了就直达，没选弹系统选择器。 */
-    fun launchExternalPlay(fromResume: Boolean) {
+    fun launchExternalPlay(episodeIndex: Int?, fromResume: Boolean) {
         scope.launch {
-            when (val result = viewModel.resolveExternal(fromResume)) {
+            when (val result = viewModel.resolveExternal(episodeIndex, fromResume)) {
                 is AppResult.Success -> {
                     val play = result.value
                     val intent = Intent(Intent.ACTION_VIEW).apply {
@@ -142,11 +142,20 @@ fun DetailScreen(
                     detail = detail,
                     state = state,
                     onSelectLine = viewModel::selectLine,
-                    onPlayEpisode = { index -> viewModel.buildTarget(index, fromResume = false)?.let(onPlay) },
-                    onResume = { viewModel.buildTarget(null, fromResume = true)?.let(onPlay) },
-                    onPlayFirst = { viewModel.buildTarget(null, fromResume = false)?.let(onPlay) },
-                    onExternalPlay = { fromResume ->
-                        launchExternalPlay(fromResume)
+                    onToggleExternal = viewModel::setUseExternalPlayer,
+                    onPlayEpisode = { index ->
+                        if (state.useExternalPlayer) {
+                            launchExternalPlay(index, fromResume = false)
+                        } else {
+                            viewModel.buildTarget(index, fromResume = false)?.let(onPlay)
+                        }
+                    },
+                    onPlayMain = {
+                        if (state.useExternalPlayer) {
+                            launchExternalPlay(null, fromResume = state.hasResume)
+                        } else {
+                            viewModel.buildTarget(null, fromResume = state.hasResume)?.let(onPlay)
+                        }
                     },
                 )
             }
@@ -159,10 +168,9 @@ private fun DetailContent(
     detail: VodDetail,
     state: DetailUiState,
     onSelectLine: (Int) -> Unit,
+    onToggleExternal: (Boolean) -> Unit,
     onPlayEpisode: (Int) -> Unit,
-    onResume: () -> Unit,
-    onPlayFirst: () -> Unit,
-    onExternalPlay: (fromResume: Boolean) -> Unit,
+    onPlayMain: () -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -219,23 +227,35 @@ private fun DetailContent(
         }
 
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                OutlinedButton(
-                    onClick = { onExternalPlay(state.hasResume) },
-                    modifier = Modifier.weight(1f),
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
-                    Text(
-                        text = "外部播放",
-                        modifier = Modifier.padding(start = 6.dp),
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "外部播放",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = if (state.useExternalPlayer) {
+                                "开始播放与选集都使用外部播放器"
+                            } else {
+                                "使用内置播放器"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = state.useExternalPlayer,
+                        onCheckedChange = onToggleExternal,
                     )
                 }
                 Button(
-                    onClick = if (state.hasResume) onResume else onPlayFirst,
-                    modifier = Modifier.weight(1f),
+                    onClick = onPlayMain,
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                 ) {
                     Icon(Icons.Filled.PlayArrow, contentDescription = null)
                     Text(
