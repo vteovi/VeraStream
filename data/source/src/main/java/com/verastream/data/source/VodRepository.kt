@@ -92,6 +92,13 @@ class VodRepository @Inject constructor(
         }
     }
 
+    /** 单独拉取某个源的一行，用于首页某一行失败后的重试，不影响其他源。 */
+    suspend fun feedFor(sourceId: Long, limitPerSource: Int = 12): SourceFeed? =
+        withContext(dispatchers.io) {
+            val entity = sourceDao.getById(sourceId) ?: return@withContext null
+            loadFeedRow(entity.toModel(), settingsRepository.current(), limitPerSource)
+        }
+
     private suspend fun loadFeedRow(
         source: Source,
         settings: AppSettings,

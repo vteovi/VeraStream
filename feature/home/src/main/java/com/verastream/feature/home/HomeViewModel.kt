@@ -59,6 +59,18 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    /** 只重试某一个源，其他源的内容保持不动。 */
+    fun retrySource(sourceId: Long) {
+        viewModelScope.launch {
+            val row = vodRepository.feedFor(sourceId) ?: return@launch
+            _uiState.update { state ->
+                state.copy(
+                    feed = state.feed.map { if (it.source.id == sourceId) row else it },
+                )
+            }
+        }
+    }
+
     fun refresh() {
         feedJob?.cancel()
         feedJob = viewModelScope.launch {

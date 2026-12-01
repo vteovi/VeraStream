@@ -113,7 +113,7 @@ fun HomeScreen(
                             feed = feed,
                             onOpenDetail = onOpenDetail,
                             onOpenBrowse = onOpenBrowse,
-                            onRetry = viewModel::refresh,
+                            onRetry = { viewModel.retrySource(feed.source.id) },
                         )
                     }
                 }
