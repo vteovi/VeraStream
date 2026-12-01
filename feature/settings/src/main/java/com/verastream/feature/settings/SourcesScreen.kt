@@ -19,7 +19,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.HealthAndSafety
-import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -195,8 +195,20 @@ fun SourcesScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            if (state.busy) {
+            if (state.busy || state.checking) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            if (state.checking) {
+                Text(
+                    text = if (state.checkTotal > 0) {
+                        "正在检测：${state.checkDone}/${state.checkTotal}（离开本页也会继续）"
+                    } else {
+                        "正在检测…（离开本页也会继续）"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
             }
             if (state.sources.isEmpty()) {
                 Text(
@@ -217,7 +229,7 @@ fun SourcesScreen(
                             onToggle = { enabled -> viewModel.setEnabled(source.id, enabled) },
                             onDelete = { viewModel.deleteSource(source.id) },
                             onCheck = { viewModel.checkOne(source) },
-                            onPin = { viewModel.togglePin(source.id) },
+                            onMoveTop = { viewModel.moveToTop(source.id) },
                         )
                     }
                 }
@@ -232,7 +244,7 @@ private fun SourceCard(
     onToggle: (Boolean) -> Unit,
     onDelete: () -> Unit,
     onCheck: () -> Unit,
-    onPin: () -> Unit,
+    onMoveTop: () -> Unit,
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -279,19 +291,22 @@ private fun SourceCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    source.lastCheckedAt?.let { checkedAt ->
+                        Text(
+                            text = "检测于 ${formatCheckTime(checkedAt)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
             TextButton(onClick = onCheck) { Text("检测") }
-            // 置顶：已置顶的图钉点亮，再点取消置顶
-            IconButton(onClick = onPin, modifier = Modifier.size(36.dp)) {
+            // 移到最前：单纯的排序动作，不是开关
+            IconButton(onClick = onMoveTop, modifier = Modifier.size(36.dp)) {
                 Icon(
-                    imageVector = Icons.Filled.PushPin,
-                    contentDescription = if (source.sortOrder < 0) "取消置顶" else "置顶",
-                    tint = if (source.sortOrder < 0) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                    imageVector = Icons.Filled.VerticalAlignTop,
+                    contentDescription = "移到最前",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Switch(checked = source.enabled, onCheckedChange = onToggle)
@@ -306,9 +321,18 @@ private fun SourceCard(
     }
 }
 
+/** 检测时间展示为"今天 14:03"或"11-30 14:03"。 */
+private fun formatCheckTime(timestamp: Long): String {
+    val now = java.util.Calendar.getInstance()
+    val then = java.util.Calendar.getInstance().apply { timeInMillis = timestamp }
+    val sameDay = now.get(java.util.Calendar.YEAR) == then.get(java.util.Calendar.YEAR) &&
+        now.get(java.util.Calendar.DAY_OF_YEAR) == then.get(java.util.Calendar.DAY_OF_YEAR)
+    val pattern = if (sameDay) "今天 HH:mm" else "MM-dd HH:mm"
+    return java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault()).format(timestamp)
+}
+
 @Composable
-private fun AddSourceDialog(onDismiss: () -> Unit, onConfirm: (String, String) -> Unit) {
-    var name by remember { mutableStateOf("") }
+private fun AddSourceDialog(onDismiss: () -> Unit, onConfirm: (String, String) -> Unit) {    var name by remember { mutableStateOf("") }
     var api by remember { mutableStateOf("") }
 
     AlertDialog(

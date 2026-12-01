@@ -1,0 +1,50 @@
+package com.verastream.data.source
+
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** 全量体检的进度状态。 */
+data class HealthCheckState(
+    val running: Boolean = false,
+    val done: Int = 0,
+    val total: Int = 0,
+    /** 上次检测完成的时间戳，0 表示还没检测过。 */
+    val finishedAt: Long = 0L,
+)
+
+/**
+ * 应用级体检任务：跑在独立的 CoroutineScope 里，而不是某个 ViewModel 的作用域，
+ * 因此退出源管理页面后检测仍会继续，结果逐个写回数据库；重新进入页面直接读库即可看到。
+ */
+@Singleton
+class SourceHealthChecker @Inject constructor(
+    private val sourceRepository: SourceRepository,
+) {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val _state = MutableStateFlow(HealthCheckState())
+    val state: StateFlow<HealthCheckState> = _state.asStateFlow()
+
+    /** 启动一次全量检测；已有检测在跑时忽略重复调用。 */
+    fun start() {
+        if (_state.value.running) return
+        _state.update { it.copy(running = true, done = 0) }
+        scope.launch {
+            runCatching {
+                sourceRepository.checkAll { done, total ->
+                    _state.update { it.copy(done = done, total = total) }
+                }
+            }
+            _state.update { it.copy(running = false, finishedAt = System.currentTimeMillis()) }
+        }
+    }
+}

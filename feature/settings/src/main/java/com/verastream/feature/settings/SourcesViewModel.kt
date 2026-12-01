@@ -8,6 +8,7 @@ import com.verastream.core.common.AppResult
 import com.verastream.core.model.Source
 import com.verastream.core.model.SourceHealth
 import com.verastream.data.source.ImportSummary
+import com.verastream.data.source.SourceHealthChecker
 import com.verastream.data.source.SourceRepository
 import com.verastream.data.source.SubscriptionImporter
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -26,11 +27,18 @@ data class SourcesUiState(
     val busy: Boolean = false,
     val message: String? = null,
     val importSummary: ImportSummary? = null,
+    /** 全量检测进行中（后台任务，退出页面也会继续）。 */
+    val checking: Boolean = false,
+    val checkDone: Int = 0,
+    val checkTotal: Int = 0,
+    /** 上次检测完成时间，0 表示从未检测。 */
+    val lastCheckAt: Long = 0L,
 )
 
 @HiltViewModel
 class SourcesViewModel @Inject constructor(
     private val sourceRepository: SourceRepository,
+    private val healthChecker: SourceHealthChecker,
     private val subscriptionImporter: SubscriptionImporter,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
@@ -52,10 +60,30 @@ class SourcesViewModel @Inject constructor(
                 _uiState.update { it.copy(sources = sorted) }
             }
         }
+        // 检测跑在应用级任务里，这里只跟随它的进度；重进页面时进度与结果都能接着看到
+        viewModelScope.launch {
+            healthChecker.state.collect { check ->
+                val wasChecking = _uiState.value.checking
+                _uiState.update {
+                    it.copy(
+                        checking = check.running,
+                        checkDone = check.done,
+                        checkTotal = check.total,
+                        lastCheckAt = check.finishedAt,
+                        message = if (wasChecking && !check.running) {
+                            "检测完成：${check.done}/${check.total} 个源已检测，结果已保存"
+                        } else {
+                            it.message
+                        },
+                    )
+                }
+            }
+        }
     }
 
-    fun togglePin(id: Long) {
-        viewModelScope.launch { sourceRepository.togglePin(id) }
+    /** 把源直接移到列表最前（排序动作，不是开关）。 */
+    fun moveToTop(id: Long) {
+        viewModelScope.launch { sourceRepository.moveToTop(id) }
     }
 
     private fun healthRank(health: SourceHealth): Int = when (health) {
@@ -103,15 +131,9 @@ class SourcesViewModel @Inject constructor(
         }
     }
 
+    /** 启动全量检测。任务在应用级作用域执行，离开页面也不会中断。 */
     fun checkAll() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(busy = true, message = null) }
-            val checked = sourceRepository.checkAll()
-            val ok = checked.count { it.health.name == "OK" }
-            _uiState.update {
-                it.copy(busy = false, message = "检测完成：$ok/${checked.size} 个源可用，已同步启用开关")
-            }
-        }
+        healthChecker.start()
     }
 
     fun checkOne(source: Source) {

@@ -16,6 +16,7 @@ import com.verastream.core.model.SubscriptionEntry
 import com.verastream.core.model.SubscriptionParseResult
 import com.verastream.data.source.maccms.MacCmsClient
 import com.verastream.data.source.maccms.MacCmsUrl
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.async
@@ -101,18 +102,16 @@ class SourceRepository @Inject constructor(
     }
 
     /**
-     * 置顶切换：sortOrder 为负即视为已置顶。
-     * 置顶 = 当前最小 sortOrder - 1；取消置顶 = 归 0 回到常规排序。
-     * 展示排序里负 sortOrder 的源排在所有源最前，优先于健康状态排序。
+     * 把源直接排到列表最前：sortOrder 取当前最小值 - 1。
+     * 这不是开关式的置顶/取消置顶，只是一个"移到最前"的排序动作，连续点击不同源时按点击顺序排列。
      */
-    suspend fun togglePin(id: Long) = withContext(dispatchers.io) {
-        val current = sourceDao.getById(id) ?: return@withContext
-        if (current.sortOrder < 0) {
-            sourceDao.setSortOrder(id, 0)
-        } else {
-            val minSort = sourceDao.getAll().minOf { it.sortOrder }
-            sourceDao.setSortOrder(id, minSort - 1)
-        }
+    suspend fun moveToTop(id: Long) = withContext(dispatchers.io) {
+        val all = sourceDao.getAll()
+        val current = all.firstOrNull { it.id == id } ?: return@withContext
+        val minSort = all.minOfOrNull { it.sortOrder } ?: 0
+        // 已经在最前面就什么都不做，避免 sortOrder 无限减小
+        if (current.sortOrder < minSort) return@withContext
+        sourceDao.setSortOrder(id, minSort - 1)
     }
 
     suspend fun deleteSource(id: Long) = withContext(dispatchers.io) {
@@ -172,14 +171,26 @@ class SourceRepository @Inject constructor(
         }
     }
 
-    /** 并发上限 3 体检全部源，用于源管理页的"全部检测"。 */
-    suspend fun checkAll(): List<Source> = withContext(dispatchers.io) {
+    /**
+     * 并发上限 3 体检全部源，用于源管理页的"检测全部"。
+     * [onProgress] 在每完成一个源时回调（已完成数, 总数），供界面显示进度。
+     */
+    suspend fun checkAll(
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ): List<Source> = withContext(dispatchers.io) {
         val sources = sourceDao.getAll().map { it.toModel() }
+        val total = sources.size
+        val finished = AtomicInteger(0)
+        onProgress(0, total)
         coroutineScope {
             sources
                 .chunked(HEALTH_CHECK_CONCURRENCY)
                 .flatMap { chunk ->
-                    chunk.map { source -> async { checkHealth(source) } }.awaitAll()
+                    chunk.map { source ->
+                        async {
+                            checkHealth(source).also { onProgress(finished.incrementAndGet(), total) }
+                        }
+                    }.awaitAll()
                 }
         }
     }
