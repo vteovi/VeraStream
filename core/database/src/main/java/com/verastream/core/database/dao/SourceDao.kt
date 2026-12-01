@@ -55,4 +55,11 @@ interface SourceDao {
 
     @Query("DELETE FROM sources WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    /** 检测失败的源（DEGRADED / DEAD），用于"一键清除不可用"。 */
+    @Query("SELECT id FROM sources WHERE health IN ('DEAD', 'DEGRADED')")
+    suspend fun getUnhealthyIds(): List<Long>
+
+    @Query("DELETE FROM sources WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
 }

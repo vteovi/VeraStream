@@ -121,6 +121,18 @@ class SourceRepository @Inject constructor(
     }
 
     /**
+     * 一键清除不可用的源：删除检测失败（DEGRADED / DEAD）的源及其分类缓存，
+     * 未检测（UNKNOWN）与正常的源保留。返回删除的条数。
+     */
+    suspend fun deleteUnhealthy(): Int = withContext(dispatchers.io) {
+        val ids = sourceDao.getUnhealthyIds()
+        if (ids.isEmpty()) return@withContext 0
+        ids.forEach { categoryDao.deleteBySource(it) }
+        sourceDao.deleteByIds(ids)
+        ids.size
+    }
+
+    /**
      * 探测一次 `ac=list`，成功记延迟，失败累计失败次数，连续 3 次置为不可用。
      * 检测结果同时写回启用开关：能用的自动打开，检测失败的自动关闭，
      * 避免用户还留着已失效的源参与搜索与列表。

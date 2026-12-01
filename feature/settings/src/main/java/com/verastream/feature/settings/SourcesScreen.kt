@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.PushPin
@@ -65,6 +66,7 @@ fun SourcesScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var showAddDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
+    var showClearDialog by remember { mutableStateOf(false) }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(viewModel::importFromFile)
@@ -98,6 +100,37 @@ fun SourcesScreen(
                 }
             },
             confirmButton = { TextButton(onClick = viewModel::consumeImportSummary) { Text("知道了") } },
+        )
+    }
+
+    if (showClearDialog) {
+        val unhealthyCount = state.sources.count {
+            it.health == SourceHealth.DEGRADED || it.health == SourceHealth.DEAD
+        }
+        AlertDialog(
+            onDismissRequest = { showClearDialog = false },
+            title = { Text("清除不可用的源") },
+            text = {
+                Text(
+                    if (unhealthyCount > 0) {
+                        "将删除 $unhealthyCount 个检测失败的源及其分类缓存，未检测与正常的源会保留。"
+                    } else {
+                        "当前没有检测失败的源。"
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deleteUnhealthy()
+                        showClearDialog = false
+                    },
+                    enabled = unhealthyCount > 0,
+                ) { Text("清除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDialog = false }) { Text("取消") }
+            },
         )
     }
 
@@ -141,6 +174,9 @@ fun SourcesScreen(
                 actions = {
                     IconButton(onClick = viewModel::checkAll) {
                         Icon(Icons.Filled.HealthAndSafety, contentDescription = "检测全部")
+                    }
+                    IconButton(onClick = { showClearDialog = true }) {
+                        Icon(Icons.Filled.DeleteSweep, contentDescription = "清除不可用的源")
                     }
                     IconButton(onClick = { showImportDialog = true }) {
                         Icon(Icons.Filled.FileDownload, contentDescription = "导入订阅")

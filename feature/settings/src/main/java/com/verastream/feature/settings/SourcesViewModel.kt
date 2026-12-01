@@ -89,6 +89,20 @@ class SourcesViewModel @Inject constructor(
         viewModelScope.launch { sourceRepository.setEnabled(id, enabled) }
     }
 
+    /** 一键清除检测失败的源。 */
+    fun deleteUnhealthy() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(busy = true) }
+            val removed = sourceRepository.deleteUnhealthy()
+            _uiState.update {
+                it.copy(
+                    busy = false,
+                    message = if (removed > 0) "已清除 $removed 个不可用的源" else "没有不可用的源",
+                )
+            }
+        }
+    }
+
     fun checkAll() {
         viewModelScope.launch {
             _uiState.update { it.copy(busy = true, message = null) }
