@@ -21,7 +21,8 @@ internal object MacCmsParser {
     }
 
     fun parse(body: String): AppResult<MacCmsPage> {
-        val trimmed = body.trim()
+        // 去掉 UTF-8 BOM，否则 XML 头部的 < 判断会失效
+        val trimmed = body.trim().trimStart('\uFEFF')
         if (trimmed.isEmpty()) return AppResult.Failure(DataError.Empty("接口返回空内容"))
         if (trimmed.startsWith("<")) {
             // XML 形态的通用接口（<rss><list><video>），字段名与 JSON 版一致

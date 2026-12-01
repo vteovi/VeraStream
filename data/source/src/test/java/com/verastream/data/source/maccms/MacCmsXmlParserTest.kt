@@ -97,8 +97,52 @@ class MacCmsXmlParserTest {
     }
 
     @Test
-    fun `缺少 list 节点返回解析失败`() {
-        val result = MacCmsXmlParser.parse("<rss><error>bad</error></rss>")
+    fun `官方XML接口的字段名与dd播放地址能解析`() {
+        val body = """
+            <rss version="5.1">
+              <list page="1" pagecount="20" recordcount="400">
+                <video>
+                  <id>88</id>
+                  <name>通用接口影片</name>
+                  <pic>http://img.example.com/a.jpg</pic>
+                  <type>动作片</type>
+                  <note>更新至3集</note>
+                  <year>2024</year>
+                  <area>大陆</area>
+                  <des><![CDATA[<p>简介内容</p>]]></des>
+                  <dl>
+                    <dd flag="m3u8"><![CDATA[第1集${'$'}http://cdn.example.com/1.m3u8#第2集${'$'}http://cdn.example.com/2.m3u8]]></dd>
+                    <dd flag="ck"><![CDATA[第1集${'$'}http://cdn.example.com/1.mp4]]></dd>
+                  </dl>
+                </video>
+                <class>
+                  <ty id="1">电影</ty>
+                  <ty id="2">电视剧</ty>
+                </class>
+              </list>
+            </rss>
+        """.trimIndent()
+
+        val result = MacCmsParser.parse(body)
+        assertTrue(result is AppResult.Success)
+        val page = (result as AppResult.Success).value
+        assertEquals(20, page.pageCount)
+        assertEquals(400, page.total)
+        assertEquals(2, page.classes.size)
+        assertEquals("1", page.classes[0].typeId)
+        assertEquals("电影", page.classes[0].name)
+
+        val vod = page.vods.single()
+        assertEquals("88", vod.vodId)
+        assertEquals("通用接口影片", vod.name)
+        assertEquals("动作片", vod.typeName)
+        assertEquals("更新至3集", vod.remarks)
+        assertEquals("m3u8\$\$\$ck", vod.playFrom)
+        assertTrue(vod.playUrl?.contains("http://cdn.example.com/1.m3u8") == true)
+    }
+
+    @Test
+    fun `缺少 list 节点返回解析失败`() {        val result = MacCmsXmlParser.parse("<rss><error>bad</error></rss>")
         assertTrue(result is AppResult.Failure)
     }
 
