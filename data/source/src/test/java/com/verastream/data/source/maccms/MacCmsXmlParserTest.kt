@@ -82,7 +82,7 @@ class MacCmsXmlParserTest {
     }
 
     @Test
-    fun `分页属性缺失时按第一页处理`() {
+    fun `分页属性缺失时按第一页处理且 total 记为未知`() {
         val body = """
             <rss><list><video><vod_id>1</vod_id><vod_name>唯一</vod_name></video></list></rss>
         """.trimIndent()
@@ -92,7 +92,8 @@ class MacCmsXmlParserTest {
         val page = (result as AppResult.Success).value
         assertEquals(1, page.page)
         assertEquals(1, page.pageCount)
-        assertEquals(1, page.total)
+        // 0 表示未知：不能用本页条数顶替，否则会被误判成已到最后一页
+        assertEquals(0, page.total)
     }
 
     @Test

@@ -51,7 +51,8 @@ internal object MacCmsParser {
                 msg = obj.stringValue("msg"),
                 page = page.coerceAtLeast(1),
                 pageCount = pageCount,
-                total = obj.intValue("total") ?: vods.size,
+                // 缺失时保持 0（未知），不能拿本页条数顶替，否则会被误判为"已到最后一页"
+                total = obj.intValue("total")?.takeIf { it > 0 } ?: 0,
                 vods = vods,
                 classes = classes,
             ),

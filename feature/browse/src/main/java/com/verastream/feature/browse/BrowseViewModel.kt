@@ -134,19 +134,28 @@ class BrowseViewModel @Inject constructor(
                 is AppResult.Success -> {
                     val page = result.value
                     _uiState.update { current ->
-                        val items = if (reset) page.items else current.items + page.items
-                        // 空页视为没有下一页，避免 total 不准时反复请求空页
-                        val hasNext = page.hasNextPage && page.items.isNotEmpty()
+                        // 部分源忽略 pg 参数会重复返回同一页，按 vodId 去重，避免无限追加重复数据
+                        val existingIds = if (reset) {
+                            emptySet()
+                        } else {
+                            current.items.mapTo(HashSet()) { it.vodId }
+                        }
+                        val newItems = page.items.filterNot { it.vodId in existingIds }
+                        val items = if (reset) page.items else current.items + newItems
+                        // 部分源回传的 page 恒为 1，用请求页兜底，否则翻页会原地打转
+                        val resolvedPage = maxOf(page.page, nextPage)
+                        // 空页或整页都是旧内容视为没有下一页，避免反复请求
+                        val hasNext = page.hasNextPage && newItems.isNotEmpty()
                         pageCache[cacheKey(current.selectedTypeId)] = CachedPage(
                             items = items,
-                            page = page.page,
+                            page = resolvedPage,
                             hasNext = hasNext,
                         )
                         current.copy(
                             loading = false,
                             loadingMore = false,
                             items = items,
-                            page = page.page,
+                            page = resolvedPage,
                             hasNext = hasNext,
                         )
                     }

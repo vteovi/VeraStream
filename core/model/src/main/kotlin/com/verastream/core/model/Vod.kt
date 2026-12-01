@@ -58,6 +58,9 @@ data class VodPage(
         get() = when {
             pageCount > 1 -> page < pageCount
             // 部分采集接口不返回 pagecount（恒为 1），改用 total 推断是否还有下一页
-            else -> total > page * maxOf(items.size, 1)
+            total > 0 -> total > page * maxOf(items.size, 1)
+            // pagecount 与 total 都缺失：本页有数据就先认为还有下一页，
+            // 请求到空页（或整页都是重复内容）时由调用方终止
+            else -> items.isNotEmpty()
         }
 }

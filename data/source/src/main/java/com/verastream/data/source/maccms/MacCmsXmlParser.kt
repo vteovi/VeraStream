@@ -46,7 +46,8 @@ internal object MacCmsXmlParser {
                 ?: list.attr("page_count")?.toIntOrNull()
                 ?: 1
             ).coerceAtLeast(1)
-        val total = list.attr("total")?.toIntOrNull()?.takeIf { it > 0 } ?: vods.size
+        // 缺失时保持 0（未知），不能拿本页条数顶替，否则会被误判为"已到最后一页"
+        val total = list.attr("total")?.toIntOrNull()?.takeIf { it > 0 } ?: 0
 
         AppResult.Success(
             MacCmsPage(
