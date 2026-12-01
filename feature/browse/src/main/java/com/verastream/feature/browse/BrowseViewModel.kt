@@ -48,6 +48,10 @@ class BrowseViewModel @Inject constructor(
 
     private var loadJob: Job? = null
 
+    // 分类切换才需要把列表回到顶部；从详情页返回时不能重复归零，否则会丢掉原来的浏览位置
+    private var scrollResetToken = 0
+    private var consumedScrollToken = -1
+
     /**
      * 分类结果缓存：切回已经浏览过的标签时直接用内存里的数据渲染，
      * 不再请求网络，避免每次切标签都重新加载。
@@ -109,9 +113,17 @@ class BrowseViewModel @Inject constructor(
         }
     }
 
+    /** 页面重建（例如从详情页返回）时返回 false，避免把列表滚回顶部。 */
+    fun consumeScrollReset(): Boolean {
+        if (consumedScrollToken == scrollResetToken) return false
+        consumedScrollToken = scrollResetToken
+        return true
+    }
+
     /** 支持 null（"最新"标签）；乐观更新选中项并带上分类缓存。 */
     fun selectCategory(typeId: String?) {
         if (_uiState.value.selectedTypeId == typeId) return
+        scrollResetToken++
         val cached = pageCache[cacheKey(typeId)]
         if (cached != null) {
             loadJob?.cancel()

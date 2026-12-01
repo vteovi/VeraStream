@@ -132,8 +132,10 @@ fun BrowseScreen(
         }
     }
 
-    // 切换分类后：选中标签居中（LazyList 在首尾会自然夹在边缘），内容回到顶部
-    LaunchedEffect(state.selectedTypeId, tabs.size) {
+    // 切换分类后：选中标签居中（LazyList 在首尾会自然夹在边缘），内容回到顶部。
+    // 从详情页返回时不会触发（token 已消费），列表位置由 rememberSaveable 自动恢复。
+    LaunchedEffect(state.selectedTypeId) {
+        if (!viewModel.consumeScrollReset()) return@LaunchedEffect
         val index = tabs.indexOfFirst { it.first == state.selectedTypeId }
         if (index < 0) return@LaunchedEffect
         if (chipState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
