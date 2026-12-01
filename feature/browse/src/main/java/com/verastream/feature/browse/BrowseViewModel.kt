@@ -4,6 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.verastream.core.common.AppResult
+import com.verastream.core.datastore.SettingsRepository
 import com.verastream.core.model.Category
 import com.verastream.core.model.DataError
 import com.verastream.core.model.VodSummary
@@ -26,11 +27,14 @@ data class BrowseUiState(
     val page: Int = 1,
     val hasNext: Boolean = false,
     val error: DataError? = null,
+    /** 海报尺寸档位（PosterSize 的 name），持久化在设置里。 */
+    val posterSize: String = "SMALL",
 )
 
 @HiltViewModel
 class BrowseViewModel @Inject constructor(
     private val vodRepository: VodRepository,
+    private val settingsRepository: SettingsRepository,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
@@ -58,6 +62,18 @@ class BrowseViewModel @Inject constructor(
 
     init {
         loadCategories()
+        // 海报尺寸是全局设置，进入任意分类页都沿用上次的选择
+        viewModelScope.launch {
+            settingsRepository.flow.collect { settings ->
+                _uiState.update { it.copy(posterSize = settings.posterSize) }
+            }
+        }
+    }
+
+    /** 切换海报尺寸并持久化。 */
+    fun setPosterSize(sizeName: String) {
+        _uiState.update { it.copy(posterSize = sizeName) }
+        viewModelScope.launch { settingsRepository.setPosterSize(sizeName) }
     }
 
     private fun loadCategories() {

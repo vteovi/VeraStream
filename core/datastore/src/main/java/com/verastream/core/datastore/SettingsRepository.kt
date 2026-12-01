@@ -40,6 +40,7 @@ class SettingsRepository @Inject constructor(
         val maxSearchSources = intPreferencesKey("max_search_sources")
         val externalPlayer = stringPreferencesKey("external_player_package")
         val useExternalPlayer = booleanPreferencesKey("use_external_player")
+        val posterSize = stringPreferencesKey("poster_size")
     }
 
     val flow: Flow<AppSettings> = context.settingsDataStore.data
@@ -64,6 +65,7 @@ class SettingsRepository @Inject constructor(
                 maxSearchSources = prefs[Keys.maxSearchSources] ?: defaults.maxSearchSources,
                 externalPlayerPackage = prefs[Keys.externalPlayer] ?: defaults.externalPlayerPackage,
                 useExternalPlayer = prefs[Keys.useExternalPlayer] ?: defaults.useExternalPlayer,
+                posterSize = prefs[Keys.posterSize] ?: defaults.posterSize,
             )
         }
 
@@ -93,6 +95,9 @@ class SettingsRepository @Inject constructor(
 
     /** 记住详情页的内/外部播放开关，下次进入详情页沿用。 */
     suspend fun setUseExternalPlayer(value: Boolean) = edit { it[Keys.useExternalPlayer] = value }
+
+    /** 记住分类页选的海报尺寸，换分类/重进应用都沿用。 */
+    suspend fun setPosterSize(value: String) = edit { it[Keys.posterSize] = value }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.settingsDataStore.edit(block)

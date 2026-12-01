@@ -94,8 +94,9 @@ fun BrowseScreen(
     val chipState = rememberLazyListState()
     val categories = state.categories
     var layout by rememberSaveable { mutableStateOf(BrowseLayout.Poster) }
-    var posterSize by rememberSaveable { mutableStateOf(PosterSize.Small) }
     var showSizeMenu by remember { mutableStateOf(false) }
+    // 海报尺寸持久化在设置里，换分类/重进应用都沿用
+    val posterSize = PosterSize.entries.firstOrNull { it.name == state.posterSize } ?: PosterSize.Small
 
     // 手势回调里要用到最新状态，避免重启 pointerInput 打断正在进行的滑动
     val latestState by rememberUpdatedState(state)
@@ -203,7 +204,7 @@ fun BrowseScreen(
                                         }
                                     },
                                     onClick = {
-                                        posterSize = size
+                                        viewModel.setPosterSize(size.name)
                                         showSizeMenu = false
                                     },
                                 )
