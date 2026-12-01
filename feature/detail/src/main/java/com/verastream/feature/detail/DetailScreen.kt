@@ -10,10 +10,10 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -77,6 +77,9 @@ import kotlinx.coroutines.launch
 
 /** 详情页左右滑动切换播放线路：横向位移超过屏宽这个比例才切换，避免误触。 */
 private const val LINE_SWIPE_THRESHOLD_FRACTION = 0.18f
+
+/** 详情页海报的目标高度：竖版按这个高度、横版按比例加宽，两者视觉体量一致。 */
+private val POSTER_HEIGHT = 300.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -294,18 +297,28 @@ private fun DetailContent(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Image(
-                        painter = posterPainter,
-                        contentDescription = detail.summary.name,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .width(200.dp)
-                            .aspectRatio(posterRatio)
-                            .shadow(20.dp, shape)
-                            .clip(shape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .border(1.dp, Color.White.copy(alpha = 0.15f), shape),
-                    )
+                    BoxWithConstraints(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        // 以高度为准缩放：竖版高 300dp，横版按比例加宽（最多占满屏宽减去边距），
+                        // 这样横版不再显得比竖版小一圈
+                        val rawWidth = POSTER_HEIGHT * posterRatio
+                        val limit = maxWidth - 48.dp
+                        val posterWidth = if (rawWidth > limit) limit else rawWidth
+                        Image(
+                            painter = posterPainter,
+                            contentDescription = detail.summary.name,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .width(posterWidth)
+                                .height(posterWidth / posterRatio)
+                                .shadow(20.dp, shape)
+                                .clip(shape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .border(1.dp, Color.White.copy(alpha = 0.15f), shape),
+                        )
+                    }
                     Text(
                         text = detail.summary.name,
                         style = MaterialTheme.typography.titleLarge,
