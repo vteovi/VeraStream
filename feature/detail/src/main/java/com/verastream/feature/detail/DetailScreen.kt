@@ -3,6 +3,7 @@ package com.verastream.feature.detail
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -48,7 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
+import coil3.compose.rememberAsyncImagePainter
 import com.verastream.core.common.AppResult
 import com.verastream.core.model.PlaybackTarget
 import com.verastream.core.model.VodDetail
@@ -178,17 +180,27 @@ private fun DetailContent(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
+            // 海报按图片真实比例展示，不做 2:3 固定裁切；加载完成前先用 2:3 占位
+            val posterPainter = rememberAsyncImagePainter(model = detail.summary.pic)
+            val posterSize = posterPainter.intrinsicSize
+            val posterRatio = if (
+                posterSize.isSpecified && posterSize.width > 0f && posterSize.height > 0f
+            ) {
+                posterSize.width / posterSize.height
+            } else {
+                2f / 3f
+            }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                AsyncImage(
-                    model = detail.summary.pic,
+                Image(
+                    painter = posterPainter,
                     contentDescription = detail.summary.name,
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .width(112.dp)
-                        .aspectRatio(2f / 3f)
+                        .aspectRatio(posterRatio)
                         .clip(RoundedCornerShape(10.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                 )
