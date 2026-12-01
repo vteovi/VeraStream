@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.outlined.HelpOutline
@@ -113,6 +114,7 @@ fun PlayerScreen(
     onToggleLock: () -> Unit,
     onControlsChanged: (Boolean) -> Unit,
     onRetry: () -> Unit,
+    onToggleOrientation: () -> Unit,
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -362,6 +364,9 @@ fun PlayerScreen(
                             },
                             modifier = Modifier.size(48.dp),
                         )
+                    }
+                    IconButton(onClick = onToggleOrientation) {
+                        Icon(Icons.Filled.ScreenRotation, contentDescription = "旋转屏幕", tint = Color.White)
                     }
                     IconButton(onClick = { showGestureHelp = true }) {
                         Icon(Icons.Outlined.HelpOutline, contentDescription = "手势说明", tint = Color.White)

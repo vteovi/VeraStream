@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
@@ -91,6 +92,7 @@ class PlayerActivity : FragmentActivity() {
                     onToggleLock = engine.controller::toggleLock,
                     onControlsChanged = engine.controller::setControlsVisible,
                     onRetry = engine.controller::retry,
+                    onToggleOrientation = ::toggleOrientation,
                 )
             }
         }
@@ -118,6 +120,16 @@ class PlayerActivity : FragmentActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         engine.controller.setPip(isInPictureInPictureMode)
         updatePipParams()
+    }
+
+    /** 横竖屏切换：默认横屏，点一次切到竖屏，再点回横屏（跟随设备方向）。 */
+    private fun toggleOrientation() {
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        requestedOrientation = if (landscape) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
     }
 
     /** 全屏沉浸：隐藏状态栏与导航栏，从边缘滑动可临时唤出。 */
