@@ -31,17 +31,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -404,39 +406,38 @@ private fun DetailContent(
         item {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Column(Modifier.weight(1f)) {
+                    Button(onClick = onPlayMain, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null)
                         Text(
-                            text = "外部播放",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = if (state.useExternalPlayer) {
-                                "开始播放与选集都使用外部播放器"
-                            } else {
-                                "使用内置播放器"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = if (state.hasResume) "继续观看" else "开始播放",
+                            modifier = Modifier.padding(start = 6.dp),
                         )
                     }
-                    Switch(
-                        checked = state.useExternalPlayer,
-                        onCheckedChange = onToggleExternal,
-                    )
-                }
-                Button(
-                    onClick = onPlayMain,
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                ) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                    Text(
-                        text = if (state.hasResume) "继续观看" else "开始播放",
-                        modifier = Modifier.padding(start = 6.dp),
-                    )
+                    // 内/外部播放切换：高亮表示启用外部播放器
+                    FilledTonalIconButton(
+                        onClick = { onToggleExternal(!state.useExternalPlayer) },
+                        colors = if (state.useExternalPlayer) {
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        } else {
+                            IconButtonDefaults.filledTonalIconButtonColors()
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.OpenInNew,
+                            contentDescription = if (state.useExternalPlayer) {
+                                "当前使用外部播放器，点击切换回内置播放"
+                            } else {
+                                "当前使用内置播放器，点击切换到外部播放器"
+                            },
+                        )
+                    }
                 }
             }
         }
