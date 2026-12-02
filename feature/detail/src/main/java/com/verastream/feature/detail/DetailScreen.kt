@@ -410,13 +410,6 @@ private fun DetailContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Button(onClick = onPlayMain, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                        Text(
-                            text = if (state.hasResume) "继续观看" else "开始播放",
-                            modifier = Modifier.padding(start = 6.dp),
-                        )
-                    }
                     // 内/外部播放切换：高亮表示启用外部播放器
                     FilledTonalIconButton(
                         onClick = { onToggleExternal(!state.useExternalPlayer) },
@@ -436,6 +429,13 @@ private fun DetailContent(
                             } else {
                                 "当前使用内置播放器，点击切换到外部播放器"
                             },
+                        )
+                    }
+                    Button(onClick = onPlayMain, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                        Text(
+                            text = if (state.hasResume) "继续观看" else "开始播放",
+                            modifier = Modifier.padding(start = 6.dp),
                         )
                     }
                 }
