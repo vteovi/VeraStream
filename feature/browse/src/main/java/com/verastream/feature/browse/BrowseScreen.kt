@@ -313,6 +313,8 @@ fun BrowseScreen(
                             var totalX = 0f
                             var totalY = 0f
                             var horizontal = false
+                            // 一次手势只切一个分类：滑得再远也不连切
+                            var switched = false
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Initial)
                                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
@@ -330,11 +332,11 @@ fun BrowseScreen(
                                 }
                                 if (horizontal) {
                                     change.consume()
-                                    if (abs(totalX) >= size.width * SWIPE_THRESHOLD_FRACTION) {
+                                    if (!switched && abs(totalX) >= size.width * SWIPE_THRESHOLD_FRACTION) {
+                                        switched = true
                                         val list = latestTabs
                                         val current = list.indexOfFirst { it.first == latestState.selectedTypeId }
                                         val target = if (totalX < 0f) current + 1 else current - 1
-                                        totalX = 0f
                                         if (current >= 0 && target in list.indices) {
                                             viewModel.selectCategory(list[target].first)
                                         }
