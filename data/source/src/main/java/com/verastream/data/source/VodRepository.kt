@@ -264,13 +264,25 @@ class VodRepository @Inject constructor(
 
         // 不像网页说明这个地址本身就是媒体流（只是没有扩展名），保持原样即可
         if (!PlayPageResolver.isHtmlPage(body)) return detail
-        val mediaUrl = PlayPageResolver.extractMediaUrl(body) ?: return detail
+        // 页面里没写死媒体地址时，按这类站点的通用规则再试一次 `<播放页>/index.m3u8`
+        val mediaUrl = PlayPageResolver.extractMediaUrl(body)
+            ?: probeIndexPlaylist(episode.url, headers)
+            ?: return detail
 
         val episodes = line.episodes.toMutableList()
         episodes[episodeIndex] = episode.copy(url = mediaUrl)
         val lines = detail.lines.toMutableList()
         lines[lineIndex] = line.copy(episodes = episodes)
         return detail.copy(lines = lines)
+    }
+
+    /** 检查 `<播放页>/index.m3u8` 是不是真的播放列表，是就返回这个地址。 */
+    private suspend fun probeIndexPlaylist(pageUrl: String, headers: Map<String, String>): String? {
+        val candidate = pageUrl.trimEnd('/') + "/index.m3u8"
+        val body = withTimeoutOrNull(PAGE_PROBE_TIMEOUT_MS) {
+            http.getText(candidate, headers)
+        }?.let { (it as? AppResult.Success)?.value?.body } ?: return null
+        return candidate.takeIf { PlayPageResolver.isPlaylist(body) }
     }
 
     /**
@@ -379,5 +391,8 @@ class VodRepository @Inject constructor(
         const val SEARCH_CONCURRENCY = 4
         /** 抓播放页时的超时余量（与接口请求一致）。 */
         const val PAGE_TIMEOUT_GRACE_MS = 5_000L
+
+        /** 探测 `<播放页>/index.m3u8` 的超时。 */
+        const val PAGE_PROBE_TIMEOUT_MS = 8_000L
     }
 }

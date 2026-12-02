@@ -32,6 +32,9 @@ internal object PlayPageResolver {
         return head.startsWith("<") || head.contains("<html") || head.contains("<!doctype")
     }
 
+    /** 内容是不是 m3u8 播放列表。 */
+    fun isPlaylist(body: String): Boolean = body.trimStart().startsWith("#EXTM3U")
+
     /** 从页面源码里取第一个媒体地址；取不到返回 null。 */
     fun extractMediaUrl(html: String): String? {
         // 页面脚本里常把斜杠转义成 `\/`，先还原再匹配
