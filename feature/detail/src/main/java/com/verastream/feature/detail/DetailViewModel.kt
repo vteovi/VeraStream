@@ -35,8 +35,8 @@ data class DetailUiState(
     val hasResume: Boolean get() = resume != null && (resume.positionMs > 0L || resume.episodeIndex > 0)
 }
 
-/** 外部播放所需的最终地址与目标播放器（空包名=系统默认选择器）。 */
-data class ExternalPlay(val url: String, val packageName: String)
+/** 外部播放所需的最终地址、目标播放器（空包名=系统默认选择器）和显示名称。 */
+data class ExternalPlay(val url: String, val packageName: String, val title: String)
 
 @HiltViewModel
 class DetailViewModel @Inject constructor(
@@ -181,7 +181,15 @@ class DetailViewModel @Inject constructor(
                 val url = result.value.episode?.url
                     ?: return AppResult.Failure(DataError.Empty("该分集没有可播放地址"))
                 val packageName = settingsRepository.current().externalPlayerPackage
-                AppResult.Success(ExternalPlay(url = url, packageName = packageName))
+                // 外部播放器一般用标题显示在通知/界面标题栏，这里带上"剧名 + 集名"
+                val vodName = result.value.detail.summary.name
+                val episodeName = result.value.episode?.name.orEmpty()
+                val title = when {
+                    episodeName.isBlank() -> vodName
+                    vodName.isBlank() -> episodeName
+                    else -> "$vodName $episodeName"
+                }
+                AppResult.Success(ExternalPlay(url = url, packageName = packageName, title = title))
             }
         }
     }

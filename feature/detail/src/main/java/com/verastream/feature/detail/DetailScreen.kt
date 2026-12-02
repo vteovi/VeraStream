@@ -105,6 +105,9 @@ fun DetailScreen(
                     val intent = Intent(Intent.ACTION_VIEW).apply {
                         setDataAndType(Uri.parse(play.url), "video/*")
                         if (play.packageName.isNotBlank()) setPackage(play.packageName)
+                        // 各家播放器读的键不一致：系统约定的 EXTRA_TITLE 和常见的 "title" 都带上
+                        putExtra(Intent.EXTRA_TITLE, play.title)
+                        putExtra("title", play.title)
                     }
                     runCatching { context.startActivity(intent) }
                         .onFailure {
