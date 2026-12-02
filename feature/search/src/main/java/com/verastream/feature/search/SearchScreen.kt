@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -57,8 +58,14 @@ fun SearchScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val listState = rememberLazyListState()
 
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
+
+    // 每次发起新搜索都从顶部开始展示，不沿用上一次的滚动位置
+    LaunchedEffect(state.searching) {
+        if (state.searching) listState.scrollToItem(0)
+    }
 
     Scaffold(
         topBar = {
@@ -133,6 +140,7 @@ fun SearchScreen(
                 state.groups.isEmpty() -> EmptyState("没有找到相关内容")
 
                 else -> LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),

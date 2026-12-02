@@ -61,8 +61,10 @@ class SearchViewModel @Inject constructor(
             _uiState.update { it.copy(searching = true, searched = false, groups = emptyList()) }
             vodRepository.search(value).collect { group ->
                 _uiState.update { state ->
+                    // 按返回顺序追加，不再重排：结果边到边排，列表只向下增长，
+                    // 免得新插入的源把已有内容顶下去、看起来像停在中间
                     val merged = state.groups.filterNot { it.sourceId == group.sourceId } + group
-                    state.copy(groups = merged.sortedBy { it.sourceName })
+                    state.copy(groups = merged)
                 }
             }
             _uiState.update { it.copy(searching = false, searched = true) }
