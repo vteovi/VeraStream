@@ -2,6 +2,7 @@ package com.verastream.feature.search
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,11 +13,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -38,6 +45,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -53,6 +61,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.verastream.core.model.SearchGroup
 import com.verastream.core.ui.component.EmptyState
 import com.verastream.core.ui.component.PosterCard
+import com.verastream.core.ui.component.PosterLayout
+import com.verastream.core.ui.component.PosterSizeSpec
+import com.verastream.core.ui.component.WaterfallPosterCard
 import com.verastream.core.ui.component.toDisplayText
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -147,9 +158,11 @@ fun SearchScreen(
 
                 state.groups.isEmpty() -> EmptyState("没有找到相关内容")
 
-                // 本站搜索：单站点结果用竖向网格展示，滑到底自动加载下一页
+                // 本站搜索：单站点结果沿用该源的海报展示方式，滑到底自动加载下一页
                 state.scopedToSource -> ScopedSearchResults(
                     group = state.groups.first(),
+                    layout = PosterLayout.fromName(state.layout),
+                    posterSize = PosterSizeSpec.fromName(state.posterSize),
                     loadingMore = state.loadingMore,
                     hasMorePages = state.page < state.pageCount,
                     onOpenDetail = onOpenDetail,
@@ -181,6 +194,8 @@ fun SearchScreen(
 @Composable
 private fun ScopedSearchResults(
     group: SearchGroup,
+    layout: PosterLayout,
+    posterSize: PosterSizeSpec,
     loadingMore: Boolean,
     hasMorePages: Boolean,
     onOpenDetail: (Long, String) -> Unit,
@@ -204,49 +219,131 @@ private fun ScopedSearchResults(
     }
 
     val gridState = rememberLazyGridState()
+    val staggeredState = rememberLazyStaggeredGridState()
+    // 瀑布流按图片地址缓存真实宽高比，避免卡片滚到眼前才开始变高
+    val ratioCache = remember { mutableStateMapOf<String, Float>() }
+
     // 滑到接近底部时提前加载下一页（离开底部还有 6 个时开始请求，滚动不会停顿）
-    LaunchedEffect(gridState, group.hits.size) {
-        snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
-            .collect { lastVisible ->
-                if (lastVisible >= group.hits.lastIndex - 6) onLoadMore()
+    LaunchedEffect(layout, group.hits.size) {
+        snapshotFlow {
+            when (layout) {
+                PosterLayout.Waterfall ->
+                    staggeredState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+
+                else -> gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
             }
+        }.collect { lastVisible ->
+            if (lastVisible >= group.hits.lastIndex - 6) onLoadMore()
+        }
     }
 
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(104.dp),
-        state = gridState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        gridItems(group.hits, key = { it.vodId }) { vod ->
-            PosterCard(
-                title = vod.name,
-                posterUrl = vod.pic,
-                subtitle = vod.remarks ?: vod.year,
-                width = null,
-                onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
-            )
-        }
-        if (loadingMore) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        when (layout) {
+            PosterLayout.Poster -> {
+                val columns = (maxWidth.value / posterSize.posterWidth).toInt().coerceIn(2, 8)
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns),
+                    state = gridState,
+                    contentPadding = PaddingValues(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    gridItems(group.hits, key = { it.vodId }) { vod ->
+                        PosterCard(
+                            title = vod.name,
+                            posterUrl = vod.pic,
+                            subtitle = vod.remarks,
+                            width = null,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
+                        )
+                    }
+                    scopedFooter(loadingMore, hasMorePages)
                 }
             }
-        } else if (!hasMorePages) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Text(
-                    text = "没有更多了",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                )
+
+            PosterLayout.Landscape -> {
+                val columns = (maxWidth.value / posterSize.landscapeWidth).toInt().coerceIn(1, 5)
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns),
+                    state = gridState,
+                    contentPadding = PaddingValues(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    gridItems(group.hits, key = { it.vodId }) { vod ->
+                        PosterCard(
+                            title = vod.name,
+                            posterUrl = vod.pic,
+                            subtitle = vod.remarks,
+                            width = null,
+                            modifier = Modifier.fillMaxWidth(),
+                            aspectRatio = 16f / 10f,
+                            onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
+                        )
+                    }
+                    scopedFooter(loadingMore, hasMorePages)
+                }
+            }
+
+            PosterLayout.Waterfall -> {
+                val columns = (maxWidth.value / posterSize.waterfallWidth).toInt().coerceIn(1, 6)
+                LazyVerticalStaggeredGrid(
+                    columns = StaggeredGridCells.Fixed(columns),
+                    state = staggeredState,
+                    contentPadding = PaddingValues(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalItemSpacing = 14.dp,
+                ) {
+                    staggeredItems(items = group.hits, key = { it.vodId }) { vod ->
+                        WaterfallPosterCard(
+                            title = vod.name,
+                            posterUrl = vod.pic,
+                            subtitle = vod.remarks,
+                            ratio = ratioCache[vod.pic.orEmpty()],
+                            onRatioResolved = { resolved ->
+                                val key = vod.pic.orEmpty()
+                                if (key.isNotEmpty()) ratioCache[key] = resolved
+                            },
+                            onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
+                        )
+                    }
+                    if (loadingMore) {
+                        item(span = StaggeredGridItemSpan.FullLine) { ScopedLoadingRow() }
+                    } else if (!hasMorePages) {
+                        item(span = StaggeredGridItemSpan.FullLine) { ScopedNoMoreRow() }
+                    }
+                }
             }
         }
     }
+}
+
+/** 网格底部：加载中 / 已到最后一页。 */
+private fun LazyGridScope.scopedFooter(loadingMore: Boolean, hasMorePages: Boolean) {
+    if (loadingMore) {
+        item(span = { GridItemSpan(maxLineSpan) }) { ScopedLoadingRow() }
+    } else if (!hasMorePages) {
+        item(span = { GridItemSpan(maxLineSpan) }) { ScopedNoMoreRow() }
+    }
+}
+
+@Composable
+private fun ScopedLoadingRow() {
+    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+@Composable
+private fun ScopedNoMoreRow() {
+    Text(
+        text = "没有更多了",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+    )
 }
 
 @Composable

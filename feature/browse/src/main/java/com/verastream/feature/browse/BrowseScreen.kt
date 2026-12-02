@@ -1,4 +1,4 @@
-package com.verastream.feature.browse
+﻿package com.verastream.feature.browse
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -84,6 +84,9 @@ import coil3.request.SuccessResult
 import com.verastream.core.ui.component.EmptyState
 import com.verastream.core.ui.component.ErrorState
 import com.verastream.core.ui.component.PosterCard
+import com.verastream.core.ui.component.PosterLayout
+import com.verastream.core.ui.component.PosterSizeSpec
+import com.verastream.core.ui.component.WaterfallPosterCard
 import kotlin.math.abs
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -103,10 +106,10 @@ fun BrowseScreen(
     val chipState = rememberLazyListState()
     val categories = state.categories
     // 显示模式按源记忆，从设置里读回来
-    val layout = BrowseLayout.entries.firstOrNull { it.name == state.layout } ?: BrowseLayout.Poster
+    val layout = PosterLayout.fromName(state.layout)
     var showSizeMenu by remember { mutableStateOf(false) }
     // 海报尺寸持久化在设置里，换分类/重进应用都沿用
-    val posterSize = PosterSize.entries.firstOrNull { it.name == state.posterSize } ?: PosterSize.Small
+    val posterSize = PosterSizeSpec.fromName(state.posterSize)
     // 瀑布流用的图片宽高比缓存（按图片地址），避免卡片滚到眼前时才开始变高
     val ratioCache = remember { mutableStateMapOf<String, Float>() }
     val platformContext = LocalPlatformContext.current
@@ -114,7 +117,7 @@ fun BrowseScreen(
     // 预取本页海报尺寸：瀑布流一开始就按最终高度排版，
     // 否则往上滑时旧卡片陆续变高，内容被不断推下去，看着就像永远滑不到顶
     LaunchedEffect(state.items, layout) {
-        if (layout != BrowseLayout.Waterfall) return@LaunchedEffect
+        if (layout != PosterLayout.Waterfall) return@LaunchedEffect
         val pending = state.items.mapNotNull { it.pic }
             .filter { it.isNotBlank() && it !in ratioCache }
         if (pending.isEmpty()) return@LaunchedEffect
@@ -155,7 +158,7 @@ fun BrowseScreen(
     // 如果只要接近底部就加载，列表会在用户停在底部时连续追加许多页，回顶就要滑很久。
     LaunchedEffect(layout) {
         snapshotFlow {
-            if (layout == BrowseLayout.Waterfall) {
+            if (layout == PosterLayout.Waterfall) {
                 LoadMoreSignal(
                     total = staggeredState.layoutInfo.totalItemsCount,
                     lastVisible = staggeredState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1,
@@ -224,9 +227,9 @@ fun BrowseScreen(
                                     onClick = {
                                         viewModel.setLayout(
                                             when (layout) {
-                                                BrowseLayout.Poster -> BrowseLayout.Landscape
-                                                BrowseLayout.Landscape -> BrowseLayout.Waterfall
-                                                BrowseLayout.Waterfall -> BrowseLayout.Poster
+                                                PosterLayout.Poster -> PosterLayout.Landscape
+                                                PosterLayout.Landscape -> PosterLayout.Waterfall
+                                                PosterLayout.Waterfall -> PosterLayout.Poster
                                             }.name,
                                         )
                                     },
@@ -236,14 +239,14 @@ fun BrowseScreen(
                         ) {
                             Icon(
                                 imageVector = when (layout) {
-                                    BrowseLayout.Poster -> Icons.Filled.CropPortrait
-                                    BrowseLayout.Landscape -> Icons.Filled.CropLandscape
-                                    BrowseLayout.Waterfall -> Icons.Filled.ViewStream
+                                    PosterLayout.Poster -> Icons.Filled.CropPortrait
+                                    PosterLayout.Landscape -> Icons.Filled.CropLandscape
+                                    PosterLayout.Waterfall -> Icons.Filled.ViewStream
                                 },
                                 contentDescription = when (layout) {
-                                    BrowseLayout.Poster -> "当前竖向海报，点按切换横向海报，长按设置海报尺寸"
-                                    BrowseLayout.Landscape -> "当前横向海报，点按切换瀑布流，长按设置海报尺寸"
-                                    BrowseLayout.Waterfall -> "当前瀑布流，点按切换竖向海报，长按设置海报尺寸"
+                                    PosterLayout.Poster -> "当前竖向海报，点按切换横向海报，长按设置海报尺寸"
+                                    PosterLayout.Landscape -> "当前横向海报，点按切换瀑布流，长按设置海报尺寸"
+                                    PosterLayout.Waterfall -> "当前瀑布流，点按切换竖向海报，长按设置海报尺寸"
                                 },
                             )
                         }
@@ -251,7 +254,7 @@ fun BrowseScreen(
                             expanded = showSizeMenu,
                             onDismissRequest = { showSizeMenu = false },
                         ) {
-                            PosterSize.entries.forEach { size ->
+                            PosterSizeSpec.entries.forEach { size ->
                                 DropdownMenuItem(
                                     text = { Text("海报尺寸 ${size.label}") },
                                     trailingIcon = {
@@ -353,7 +356,7 @@ fun BrowseScreen(
 
                     else -> BoxWithConstraints(Modifier.fillMaxSize()) {
                         when (layout) {
-                            BrowseLayout.Poster -> {
+                            PosterLayout.Poster -> {
                                 // 按屏宽决定列数：每列目标宽度由海报尺寸档位决定
                                 val columns = (maxWidth.value / posterSize.posterWidth).toInt().coerceIn(2, 8)
                                 LazyVerticalGrid(
@@ -377,7 +380,7 @@ fun BrowseScreen(
                                 }
                             }
 
-                            BrowseLayout.Landscape -> {
+                            PosterLayout.Landscape -> {
                                 val columns = (maxWidth.value / posterSize.landscapeWidth).toInt().coerceIn(1, 5)
                                 LazyVerticalGrid(
                                     columns = GridCells.Fixed(columns),
@@ -401,7 +404,7 @@ fun BrowseScreen(
                                 }
                             }
 
-                            BrowseLayout.Waterfall -> {
+                            PosterLayout.Waterfall -> {
                                 val columns = (maxWidth.value / posterSize.waterfallWidth).toInt().coerceIn(1, 6)
                                 LazyVerticalStaggeredGrid(
                                     columns = StaggeredGridCells.Fixed(columns),
@@ -414,7 +417,7 @@ fun BrowseScreen(
                                         items = state.items,
                                         key = { "${it.sourceId}-${it.vodId}" },
                                     ) { vod ->
-                                        WaterfallCard(
+                                        WaterfallPosterCard(
                                             title = vod.name,
                                             posterUrl = vod.pic,
                                             subtitle = vod.remarks,
@@ -449,9 +452,6 @@ fun BrowseScreen(
 /** 左右滑动超过屏幕宽度的这个比例才切换分类，避免误触；0.15 约为一节拇指的自然滑动距离。 */
 private const val SWIPE_THRESHOLD_FRACTION = 0.15f
 
-/** 分类页的展示方式。 */
-private enum class BrowseLayout { Poster, Landscape, Waterfall }
-
 /** 续载判断用的布局快照。 */
 private data class LoadMoreSignal(
     val total: Int,
@@ -459,80 +459,6 @@ private data class LoadMoreSignal(
     val canScroll: Boolean,
     val scrolling: Boolean,
 )
-
-/** 海报尺寸档位：每列目标宽度随之变化，列数按屏宽自动换算。 */
-private enum class PosterSize(
-    val label: String,
-    val posterWidth: Float,
-    val landscapeWidth: Float,
-    val waterfallWidth: Float,
-) {
-    Small("小", 110f, 210f, 130f),
-    Medium("中", 150f, 280f, 175f),
-    Large("大", 200f, 360f, 230f),
-}
-
-/**
- * 瀑布流卡片：图片按真实比例展示、不裁剪，图片高度自然不同形成错落。
- * [ratio] 是提前取好的宽高比：尽量一开始就按最终高度排版，
- * 否则卡片滚到眼前才变高，会把上面的内容不断往下推，出现"怎么滑都到不了顶"。
- */
-@Composable
-private fun WaterfallCard(
-    title: String,
-    posterUrl: String?,
-    subtitle: String?,
-    ratio: Float?,
-    onRatioResolved: (Float) -> Unit,
-    onClick: () -> Unit,
-) {
-    val painter = rememberAsyncImagePainter(model = posterUrl)
-    val intrinsic = painter.intrinsicSize
-    val measured = if (intrinsic.isSpecified && intrinsic.width > 0f && intrinsic.height > 0f) {
-        intrinsic.width / intrinsic.height
-    } else {
-        null
-    }
-    // 预取没命中时，用真实加载到的尺寸兜底并记进缓存，下次不再变
-    LaunchedEffect(measured) {
-        if (ratio == null && measured != null) onRatioResolved(measured)
-    }
-    val effective = ratio ?: measured ?: (2f / 3f)
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(effective)
-                .clip(RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
-        ) {
-            Image(
-                painter = painter,
-                contentDescription = title,
-                // 容器比例与图片一致，Crop 实际等同于完整展示
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-        if (!subtitle.isNullOrBlank()) {
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
 
 /** 网格底部：加载中 / 加载失败可点重试。 */
 private fun LazyGridScope.gridFooter(state: BrowseUiState, onLoadMore: () -> Unit) {

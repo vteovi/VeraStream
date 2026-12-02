@@ -3,6 +3,7 @@ package com.verastream.feature.search
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.verastream.core.datastore.SettingsRepository
 import com.verastream.core.model.SearchGroup
 import com.verastream.data.library.SearchHistoryRepository
 import com.verastream.data.source.VodRepository
@@ -30,6 +31,10 @@ data class SearchUiState(
     val pageCount: Int = 1,
     /** 正在加载下一页。 */
     val loadingMore: Boolean = false,
+    /** 本站海报展示方式，沿用该源在分类页的选择。 */
+    val layout: String = "Poster",
+    /** 海报尺寸档位，与分类页共用同一份全局设置。 */
+    val posterSize: String = "Small",
 ) {
     val hasResult: Boolean get() = groups.any { it.hits.isNotEmpty() }
 }
@@ -38,6 +43,7 @@ data class SearchUiState(
 class SearchViewModel @Inject constructor(
     private val vodRepository: VodRepository,
     private val searchHistoryRepository: SearchHistoryRepository,
+    private val settingsRepository: SettingsRepository,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
@@ -56,6 +62,20 @@ class SearchViewModel @Inject constructor(
         viewModelScope.launch {
             searchHistoryRepository.observeRecent().collect { history ->
                 _uiState.update { it.copy(history = history) }
+            }
+        }
+        // 本站搜索沿用该源在分类页的展示方式与全局海报尺寸
+        val sourceId = scopedSourceId
+        if (sourceId != null) {
+            viewModelScope.launch {
+                settingsRepository.browseLayout(sourceId).collect { name ->
+                    if (name != null) _uiState.update { it.copy(layout = name) }
+                }
+            }
+            viewModelScope.launch {
+                settingsRepository.flow.collect { settings ->
+                    _uiState.update { it.copy(posterSize = settings.posterSize) }
+                }
             }
         }
     }
