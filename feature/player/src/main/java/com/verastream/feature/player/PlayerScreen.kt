@@ -468,11 +468,6 @@ fun PlayerScreen(
                                 tint = if (state.hasNextEpisode) Color.White else Color.Gray,
                             )
                         }
-                        Text(
-                            text = "${formatPlaybackPosition(state.positionMs)} / ${formatPlaybackPosition(state.durationMs)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.8f),
-                        )
                         Spacer(Modifier.weight(1f))
                         Box {
                             TextButton(onClick = { showSpeedMenu = true }) {
