@@ -43,8 +43,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -218,7 +222,7 @@ fun DetailScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun DetailContent(
     detail: VodDetail,
@@ -410,26 +414,42 @@ private fun DetailContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    // 内/外部播放切换：高亮表示启用外部播放器
-                    FilledTonalIconButton(
-                        onClick = { onToggleExternal(!state.useExternalPlayer) },
-                        colors = if (state.useExternalPlayer) {
-                            IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                            )
-                        } else {
-                            IconButtonDefaults.filledTonalIconButtonColors()
+                    // 内/外部播放切换：高亮表示启用外部播放器，长按显示用途提示
+                    TooltipBox(
+                        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                        tooltip = {
+                            PlainTooltip {
+                                Text(
+                                    text = if (state.useExternalPlayer) {
+                                        "当前使用外部播放器，点击切回内置播放"
+                                    } else {
+                                        "切换外部播放：开启后改用系统或其他播放器打开"
+                                    },
+                                )
+                            }
                         },
+                        state = rememberTooltipState(),
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.OpenInNew,
-                            contentDescription = if (state.useExternalPlayer) {
-                                "当前使用外部播放器，点击切换回内置播放"
+                        FilledTonalIconButton(
+                            onClick = { onToggleExternal(!state.useExternalPlayer) },
+                            colors = if (state.useExternalPlayer) {
+                                IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                )
                             } else {
-                                "当前使用内置播放器，点击切换到外部播放器"
+                                IconButtonDefaults.filledTonalIconButtonColors()
                             },
-                        )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.OpenInNew,
+                                contentDescription = if (state.useExternalPlayer) {
+                                    "当前使用外部播放器，点击切换回内置播放"
+                                } else {
+                                    "当前使用内置播放器，点击切换到外部播放器"
+                                },
+                            )
+                        }
                     }
                     Button(onClick = onPlayMain, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null)
