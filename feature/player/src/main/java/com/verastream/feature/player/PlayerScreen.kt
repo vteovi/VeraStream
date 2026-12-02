@@ -84,7 +84,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -580,8 +582,10 @@ fun PlayerScreen(
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
                 val episodes = state.line?.episodes.orEmpty()
+                // 列数按屏宽自适应，宽屏不会把每个按钮拉得很宽
+                val episodeColumns = (LocalConfiguration.current.screenWidthDp / 130).coerceIn(4, 10)
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(4),
+                    columns = GridCells.Fixed(episodeColumns),
                     modifier = Modifier.heightIn(max = 360.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -596,8 +600,9 @@ fun PlayerScreen(
                         ) {
                             Text(
                                 text = episode.name,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
                                 style = MaterialTheme.typography.labelSmall,
                             )
                         }

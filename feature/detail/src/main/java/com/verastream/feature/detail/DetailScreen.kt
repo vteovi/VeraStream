@@ -62,6 +62,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -255,6 +256,11 @@ private fun DetailContent(
                 }
             },
     ) {
+        // 选集列数按屏宽自适应：手机约 3 列保证日期类长标题放得下，
+        // 平板/宽屏自动加列，避免每个按钮被拉得过宽
+        val columns = (LocalConfiguration.current.screenWidthDp / 112).coerceIn(3, 8)
+        val episodes = detail.lines.getOrNull(state.selectedLine)?.episodes.orEmpty()
+
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 32.dp),
@@ -464,9 +470,7 @@ private fun DetailContent(
             )
         }
 
-        val episodes = detail.lines.getOrNull(state.selectedLine)?.episodes.orEmpty()
-        // 每行 3 个：综艺按日期命名的分集文字较长，4 个一行显示不全
-        items(episodes.chunked(3)) { row ->
+        items(episodes.chunked(columns)) { row ->
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -480,13 +484,15 @@ private fun DetailContent(
                     ) {
                         Text(
                             text = episode.name,
-                            maxLines = 1,
+                            // 名称较长时折成两行显示，尽量显示完整
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
                             style = MaterialTheme.typography.labelMedium,
                         )
                     }
                 }
-                repeat(3 - row.size) {
+                repeat(columns - row.size) {
                     Box(Modifier.weight(1f).height(1.dp))
                 }
             }
