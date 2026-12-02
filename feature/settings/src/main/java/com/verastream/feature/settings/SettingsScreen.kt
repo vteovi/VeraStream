@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -57,8 +58,8 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    var uaInput by remember(settings.userAgent) { mutableStateOf(settings.userAgent) }
-    var refererInput by remember(settings.referer) { mutableStateOf(settings.referer) }
+    var showUaDialog by remember { mutableStateOf(false) }
+    var showRefererDialog by remember { mutableStateOf(false) }
     var maxSearchInput by remember(settings.maxSearchSources) {
         mutableStateOf(settings.maxSearchSources.toString())
     }
@@ -205,27 +206,17 @@ fun SettingsScreen(
                 SectionTitle("网络")
             }
             item {
-                OutlinedTextField(
-                    value = uaInput,
-                    onValueChange = {
-                        uaInput = it
-                        viewModel.setUserAgent(it)
-                    },
-                    label = { Text("User-Agent") },
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = 2,
+                HeaderRow(
+                    title = "User-Agent",
+                    value = userAgentSummary(settings.userAgent),
+                    onClick = { showUaDialog = true },
                 )
             }
             item {
-                OutlinedTextField(
-                    value = refererInput,
-                    onValueChange = {
-                        refererInput = it
-                        viewModel.setReferer(it)
-                    },
-                    label = { Text("Referer（留空则用源站域名）") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
+                HeaderRow(
+                    title = "Referer",
+                    value = refererSummary(settings.referer),
+                    onClick = { showRefererDialog = true },
                 )
             }
             item {
@@ -359,7 +350,204 @@ fun SettingsScreen(
             },
         )
     }
+
+    if (showUaDialog) {
+        HeaderDialog(
+            title = "User-Agent",
+            presets = USER_AGENT_PRESETS,
+            current = settings.userAgent,
+            onDismiss = { showUaDialog = false },
+            onConfirm = { value ->
+                viewModel.setUserAgent(value)
+                showUaDialog = false
+            },
+        )
+    }
+
+    if (showRefererDialog) {
+        HeaderDialog(
+            title = "Referer",
+            presets = REFERER_PRESETS,
+            current = settings.referer,
+            onDismiss = { showRefererDialog = false },
+            onConfirm = { value ->
+                viewModel.setReferer(value)
+                showRefererDialog = false
+            },
+        )
+    }
 }
+
+/** 请求头设置项：点击后弹窗选内置值，或手动输入。 */
+@Composable
+private fun HeaderRow(
+    title: String,
+    value: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** 请求头选择弹窗：内置几个常用值，点一下即生效；手动输入藏在“手动输入…”里。 */
+@Composable
+private fun HeaderDialog(
+    title: String,
+    presets: List<HeaderPreset>,
+    current: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var customMode by remember { mutableStateOf(false) }
+    var customText by remember {
+        mutableStateOf(if (presets.none { it.value == current }) current else "")
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                presets.forEach { preset ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onConfirm(preset.value) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = preset.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                            )
+                            if (preset.value.isNotBlank()) {
+                                Text(
+                                    text = preset.value,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (current == preset.value) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = "当前选择",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+
+                if (customMode) {
+                    OutlinedTextField(
+                        value = customText,
+                        onValueChange = { customText = it },
+                        label = { Text("自定义内容") },
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        minLines = 2,
+                    )
+                } else {
+                    TextButton(onClick = { customMode = true }) { Text("手动输入…") }
+                }
+            }
+        },
+        confirmButton = {
+            if (customMode) {
+                TextButton(onClick = { onConfirm(customText.trim()) }) { Text("确定") }
+            } else {
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
+        },
+        dismissButton = if (customMode) {
+            { TextButton(onClick = { customMode = false }) { Text("取消") } }
+        } else {
+            null
+        },
+    )
+}
+
+/** 一个内置请求头值：label 用于列表展示，value 是实际写入设置的内容。 */
+private data class HeaderPreset(val label: String, val value: String)
+
+private val USER_AGENT_PRESETS = listOf(
+    HeaderPreset("默认（Chrome 安卓版）", ""),
+    HeaderPreset("TVBox", "okhttp/3.15"),
+    HeaderPreset(
+        "Edge（Android）",
+        "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) " +
+            "Chrome/120.0.0.0 Mobile Safari/537.36 EdgA/120.0.2210.80",
+    ),
+    HeaderPreset(
+        "Edge（Windows）",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+            "Chrome/120.0.0.0 Safari/537.36 Edg/120.0.2210.80",
+    ),
+    HeaderPreset(
+        "Chrome（Windows）",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+            "Chrome/120.0.0.0 Safari/537.36",
+    ),
+    HeaderPreset(
+        "智能电视",
+        "Mozilla/5.0 (Linux; Android 9; SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) " +
+            "Chrome/76.0.3809.111 Safari/537.36",
+    ),
+)
+
+private val REFERER_PRESETS = listOf(
+    HeaderPreset("自动（用源站域名）", ""),
+    HeaderPreset("百度搜索", "https://www.baidu.com/"),
+    HeaderPreset("必应搜索", "https://cn.bing.com/"),
+    HeaderPreset("Google", "https://www.google.com/"),
+)
+
+private fun userAgentSummary(value: String): String =
+    if (value.isBlank()) {
+        "默认（Chrome 安卓版）"
+    } else {
+        USER_AGENT_PRESETS.firstOrNull { it.value == value }?.label ?: value
+    }
+
+private fun refererSummary(value: String): String =
+    if (value.isBlank()) {
+        "自动（用源站域名）"
+    } else {
+        REFERER_PRESETS.firstOrNull { it.value == value }?.label ?: value
+    }
 
 @Composable
 private fun PlayerOptionRow(
