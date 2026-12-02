@@ -9,8 +9,6 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.util.Rational
 import android.view.WindowManager
 import androidx.activity.compose.setContent
@@ -48,19 +46,11 @@ class PlayerActivity : FragmentActivity() {
 
     private var pipParams: PictureInPictureParams? = null
 
-    /** 页面当前是否可见（onResume ~ onPause 之间）。 */
-    private var inForeground = false
+    /** 是否处于画中画模式：用于识别“从画中画直接进入后台”（点了关闭按钮）。 */
+    private var inPipMode = false
 
-    private val mainHandler = Handler(Looper.getMainLooper())
-
-    /**
-     * 退出画中画后回调：等一小会儿还没回到前台，说明用户点的是画中画右上角关闭按钮，
-     * 这时暂停播放，避免窗口关掉后声音继续在后台响。
-     * 展开成全屏时 onResume 会先执行，把这次检查取消掉。
-     */
-    private val pauseAfterPipExit = Runnable {
-        if (!inForeground) engine.controller.pause()
-    }
+    /** 页面是否已经进入后台（onStop 之后、onStart 之前）。 */
+    private var activityStopped = false
 
     private val pipListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) = updatePipParams()
@@ -139,24 +129,26 @@ class PlayerActivity : FragmentActivity() {
         newConfig: Configuration,
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (isInPictureInPictureMode) {
+            inPipMode = true
+        } else if (activityStopped && inPipMode) {
+            // 退出画中画的回调晚于 onStop 时（窗口已被关闭），在这里补一次暂停
+            inPipMode = false
+            engine.controller.pause()
+        }
         engine.controller.setPip(isInPictureInPictureMode)
         updatePipParams()
-        if (!isInPictureInPictureMode) {
-            // 退出画中画：稍后确认有没有回到前台，没回来就是被关闭了
-            mainHandler.removeCallbacks(pauseAfterPipExit)
-            mainHandler.postDelayed(pauseAfterPipExit, PIP_EXIT_PAUSE_DELAY_MS)
-        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        activityStopped = false
     }
 
     override fun onResume() {
         super.onResume()
-        inForeground = true
-        mainHandler.removeCallbacks(pauseAfterPipExit)
-    }
-
-    override fun onPause() {
-        super.onPause()
-        inForeground = false
+        // 回到全屏（画中画被展开）时清掉标记，避免之后按 Home 进画中画时误判
+        if (!isInPictureInPictureMode) inPipMode = false
     }
 
     /** 横竖屏切换：默认横屏，点一次切到竖屏，再点回横屏（跟随设备方向）。 */
@@ -228,11 +220,29 @@ class PlayerActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
+        activityStopped = true
         engine.saveProgress()
+        pauseIfPipClosed()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        pauseIfPipClosed()
+    }
+
+    /**
+     * 画中画窗口被关闭时立即暂停播放。
+     * 判断依据：刚从画中画回到前台又马上失去前台（展开成全屏不会走 onPause/onStop），
+     * 且此时已不在画中画模式里。关掉窗口后不会再回到前台，所以这里直接暂停；
+     * 原先延迟检查的做法会让声音多响一小会儿。
+     */
+    private fun pauseIfPipClosed() {
+        if (!inPipMode || isInPictureInPictureMode || isChangingConfigurations) return
+        inPipMode = false
+        engine.controller.pause()
     }
 
     override fun onDestroy() {
-        mainHandler.removeCallbacks(pauseAfterPipExit)
         engine.localPlayer.removeListener(pipListener)
         if (isFinishing && !isChangingConfigurations) {
             // 用户真正关闭播放界面（含画中画关闭按钮）时才停止播放
@@ -259,9 +269,6 @@ class PlayerActivity : FragmentActivity() {
     companion object {
         /** 画中画允许的最大宽高比（系统限制为 2.39:1）。 */
         private const val MAX_PIP_ASPECT = 2.39f
-
-        /** 退出画中画后等待多久确认是否回到前台，超过就当作窗口被关闭。 */
-        private const val PIP_EXIT_PAUSE_DELAY_MS = 800L
 
         private const val EXTRA_SOURCE_ID = "extra_source_id"
         private const val EXTRA_VOD_ID = "extra_vod_id"
