@@ -18,10 +18,12 @@ import com.verastream.core.model.SearchGroup
 import com.verastream.core.model.Source
 import com.verastream.core.model.VodDetail
 import com.verastream.core.model.VodPage
+import com.verastream.core.network.HttpEngine
 import com.verastream.data.source.maccms.MacCmsClient
 import com.verastream.data.source.maccms.MacCmsPage
 import com.verastream.data.source.maccms.MacCmsPlayUrlParser
 import com.verastream.data.source.maccms.MacCmsUrl
+import com.verastream.data.source.maccms.PlayPageResolver
 import com.verastream.data.source.maccms.cleanDescription
 import com.verastream.data.source.maccms.toSummary
 import com.verastream.data.source.maccms.toVodPage
@@ -35,6 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** 播放目标解析结果，供播放器直接使用。 */
 data class ResolvedPlayback(
@@ -52,6 +55,7 @@ class VodRepository @Inject constructor(
     private val sourceDao: SourceDao,
     private val categoryDao: CategoryDao,
     private val client: MacCmsClient,
+    private val http: HttpEngine,
     private val sourceRepository: SourceRepository,
     private val settingsRepository: SettingsRepository,
     private val dispatchers: AppDispatchers,
@@ -229,10 +233,45 @@ class VodRepository @Inject constructor(
                     val lineIndex = target.lineIndex.coerceIn(0, detail.lines.lastIndex)
                     val episodes = detail.lines[lineIndex].episodes
                     val episodeIndex = if (episodes.isEmpty()) 0 else target.episodeIndex.coerceIn(0, episodes.lastIndex)
-                    AppResult.Success(ResolvedPlayback(detail, lineIndex, episodeIndex))
+                    // 有的线路给的是网页播放页，先换成页面里的真实媒体地址再交给播放器
+                    val playable = resolvePlayPage(detail, lineIndex, episodeIndex)
+                    AppResult.Success(ResolvedPlayback(playable, lineIndex, episodeIndex))
                 }
             }
         }
+
+    /**
+     * 线路地址是 HTML 播放页时，抓页面源码取其中的 m3u8/mp4 地址。
+     * 地址本身是媒体流、页面抓不到或解析不出来时都保持原样，交给播放器按原逻辑处理。
+     */
+    private suspend fun resolvePlayPage(
+        detail: VodDetail,
+        lineIndex: Int,
+        episodeIndex: Int,
+    ): VodDetail {
+        val line = detail.lines.getOrNull(lineIndex) ?: return detail
+        val episode = line.episodes.getOrNull(episodeIndex) ?: return detail
+        if (PlayPageResolver.isDirectMedia(episode.url)) return detail
+
+        val settings = settingsRepository.current()
+        val headers = buildMap {
+            put("User-Agent", settings.userAgent.ifBlank { AppSettings.DEFAULT_USER_AGENT })
+            originOf(episode.url)?.let { put("Referer", it) }
+        }
+        val body = withTimeoutOrNull(settings.readTimeoutMs + PAGE_TIMEOUT_GRACE_MS) {
+            http.getText(episode.url, headers)
+        }?.let { (it as? AppResult.Success)?.value?.body } ?: return detail
+
+        // 不像网页说明这个地址本身就是媒体流（只是没有扩展名），保持原样即可
+        if (!PlayPageResolver.isHtmlPage(body)) return detail
+        val mediaUrl = PlayPageResolver.extractMediaUrl(body) ?: return detail
+
+        val episodes = line.episodes.toMutableList()
+        episodes[episodeIndex] = episode.copy(url = mediaUrl)
+        val lines = detail.lines.toMutableList()
+        lines[lineIndex] = line.copy(episodes = episodes)
+        return detail.copy(lines = lines)
+    }
 
     /**
      * 聚合搜索：每个源独立并发，结果按完成顺序逐个发出，
@@ -338,5 +377,7 @@ class VodRepository @Inject constructor(
     private companion object {
         const val CATEGORY_TTL_MS = 24 * 60 * 60 * 1000L
         const val SEARCH_CONCURRENCY = 4
+        /** 抓播放页时的超时余量（与接口请求一致）。 */
+        const val PAGE_TIMEOUT_GRACE_MS = 5_000L
     }
 }
