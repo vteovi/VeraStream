@@ -4,11 +4,14 @@ import android.app.Application
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 import okhttp3.OkHttpClient
+import okio.Path.Companion.toOkioPath
 import timber.log.Timber
 
 @HiltAndroidApp
@@ -16,6 +19,13 @@ class VeraStreamApp : Application(), SingletonImageLoader.Factory {
 
     @Inject
     lateinit var okHttpClient: OkHttpClient
+
+    /** 图片专用的客户端：与接口共用连接池和超时，额外补上缓存头。 */
+    private val imageClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .addNetworkInterceptor(PosterCacheInterceptor())
+            .build()
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -27,8 +37,25 @@ class VeraStreamApp : Application(), SingletonImageLoader.Factory {
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
             .components {
-                add(OkHttpNetworkFetcherFactory(callFactory = { okHttpClient }))
+                add(OkHttpNetworkFetcherFactory(callFactory = { imageClient }))
+            }
+            // 海报读内存/磁盘缓存，站点没更新就直接复用，换图超过有效期后自动刷新
+            .memoryCache {
+                MemoryCache.Builder()
+                    .maxSizePercent(context, MEMORY_CACHE_PERCENT)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(context.cacheDir.resolve("poster_cache").toOkioPath())
+                    .maxSizeBytes(DISK_CACHE_BYTES)
+                    .build()
             }
             .crossfade(true)
             .build()
+
+    private companion object {
+        const val MEMORY_CACHE_PERCENT = 0.25
+        const val DISK_CACHE_BYTES = 256L * 1024 * 1024
+    }
 }
