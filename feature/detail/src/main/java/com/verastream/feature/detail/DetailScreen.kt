@@ -45,6 +45,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
@@ -207,6 +208,7 @@ fun DetailScreen(
                     state = state,
                     onSelectLine = viewModel::selectLine,
                     onToggleExternal = viewModel::setUseExternalPlayer,
+                    onTogglePlaylist = viewModel::setExternalPlaylist,
                     onPlayEpisode = { index ->
                         if (state.useExternalPlayer) {
                             launchExternalPlay(index, fromResume = false)
@@ -234,6 +236,7 @@ private fun DetailContent(
     state: DetailUiState,
     onSelectLine: (Int) -> Unit,
     onToggleExternal: (Boolean) -> Unit,
+    onTogglePlaylist: (Boolean) -> Unit,
     onPlayEpisode: (Int) -> Unit,
     onPlayMain: () -> Unit,
 ) {
@@ -461,6 +464,30 @@ private fun DetailContent(
                         Text(
                             text = if (state.hasResume) "继续观看" else "开始播放",
                             modifier = Modifier.padding(start = 6.dp),
+                        )
+                    }
+                }
+                // 仅外部播放时出现：是否把手头这条线路的所有分集生成 .m3u 交给播放器
+                if (state.useExternalPlayer) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "外部播放传选集列表",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                            )
+                            Text(
+                                text = "生成 .m3u 播放列表，仅支持播放列表的播放器能看到选集",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.externalPlaylist,
+                            onCheckedChange = onTogglePlaylist,
                         )
                     }
                 }

@@ -178,31 +178,6 @@ fun SettingsScreen(
 
             item { HorizontalDivider() }
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = "外部播放传选集列表",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                        Text(
-                            text = "生成 .m3u 播放列表，支持播放列表的播放器才能看到选集",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = settings.externalPlaylist,
-                        onCheckedChange = viewModel::setExternalPlaylist,
-                    )
-                }
-            }
-
-            item { HorizontalDivider() }
-            item {
                 SectionTitle("网络")
             }
             item {

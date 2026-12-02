@@ -31,6 +31,8 @@ data class DetailUiState(
     val linePickedByUser: Boolean = false,
     /** 是否改用外部播放器：开启后"开始播放"与选集都走外部播放。 */
     val useExternalPlayer: Boolean = false,
+    /** 外部播放时是否附带 .m3u 选集列表：只在本页有效，默认关闭，不持久化。 */
+    val externalPlaylist: Boolean = false,
 ) {
     val hasResume: Boolean get() = resume != null && (resume.positionMs > 0L || resume.episodeIndex > 0)
 }
@@ -112,6 +114,11 @@ class DetailViewModel @Inject constructor(
     fun setUseExternalPlayer(enabled: Boolean) {
         _uiState.update { it.copy(useExternalPlayer = enabled) }
         viewModelScope.launch { settingsRepository.setUseExternalPlayer(enabled) }
+    }
+
+    /** 外部播放是否附带选集列表：只在本次详情页有效，退出即恢复默认关闭。 */
+    fun setExternalPlaylist(enabled: Boolean) {
+        _uiState.update { it.copy(externalPlaylist = enabled) }
     }
 
     /**
@@ -202,7 +209,7 @@ class DetailViewModel @Inject constructor(
                     vodName.isBlank() -> episodeName
                     else -> "$vodName $episodeName"
                 }
-                val playlist = if (settings.externalPlaylist) {
+                val playlist = if (_uiState.value.externalPlaylist) {
                     buildPlaylistM3u(result.value.detail, result.value.lineIndex, result.value.episodeIndex)
                 } else {
                     null
