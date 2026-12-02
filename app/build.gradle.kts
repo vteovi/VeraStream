@@ -22,8 +22,8 @@ android {
         applicationId = "com.verastream.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.5.2"
+        versionCode = 38
+        versionName = "0.22.0"
     }
 
     signingConfigs {

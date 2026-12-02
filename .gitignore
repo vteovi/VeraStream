@@ -11,5 +11,7 @@ captures/
 *.aab
 *.keystore
 !debug.keystore
+*.jks
+keystore.properties
 output-metadata.json
 *.hprof
