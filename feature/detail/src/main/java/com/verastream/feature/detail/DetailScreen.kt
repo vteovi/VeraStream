@@ -85,7 +85,9 @@ import com.verastream.core.model.VodDetail
 import com.verastream.core.ui.component.ErrorState
 import java.io.File
 import kotlin.math.abs
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** 详情页左右滑动切换播放线路：横向位移超过屏宽这个比例才切换，避免误触。 */
 private const val LINE_SWIPE_THRESHOLD_FRACTION = 0.18f
@@ -123,7 +125,10 @@ fun DetailScreen(
                 is AppResult.Success -> {
                     val play = result.value
                     // 有选集列表时传一个 .m3u 文件，播放器自己解析选集；否则直接传当前集地址
-                    val playlistUri = play.playlistM3u?.let { writePlaylistFile(context, play.title, it) }
+                    val playlistUri = play.playlistM3u?.let { content ->
+                        // 写文件放到 IO 线程，别让磁盘操作占住界面线程
+                        withContext(Dispatchers.IO) { writePlaylistFile(context, play.title, content) }
+                    }
                     val intent = Intent(Intent.ACTION_VIEW).apply {
                         if (playlistUri != null) {
                             setDataAndType(playlistUri, "audio/x-mpegurl")

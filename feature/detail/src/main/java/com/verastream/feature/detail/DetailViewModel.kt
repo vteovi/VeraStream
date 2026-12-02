@@ -180,7 +180,14 @@ class DetailViewModel @Inject constructor(
     suspend fun resolveExternal(episodeIndex: Int?, fromResume: Boolean): AppResult<ExternalPlay> {
         val target = buildTarget(episodeIndex, fromResume = fromResume)
             ?: return AppResult.Failure(DataError.Empty("详情尚未加载完成"))
-        return when (val result = vodRepository.resolvePlayback(target)) {
+        // 详情页已经加载过详情，直接用内存里的数据解析，避免每次外部播放都重新请求一次详情接口
+        val loaded = _uiState.value.detail
+        val resolved = if (loaded != null) {
+            vodRepository.resolvePlayback(loaded, target)
+        } else {
+            vodRepository.resolvePlayback(target)
+        }
+        return when (val result = resolved) {
             is AppResult.Failure -> result
 
             is AppResult.Success -> {

@@ -225,24 +225,28 @@ class VodRepository @Inject constructor(
     suspend fun resolvePlayback(target: PlaybackTarget): AppResult<ResolvedPlayback> =
         when (val detailResult = detail(target.sourceId, target.vodId)) {
             is AppResult.Failure -> detailResult
-            is AppResult.Success -> {
-                val detail = detailResult.value
-                if (detail.lines.isEmpty()) {
-                    AppResult.Failure(DataError.Empty("该源没有可播放的线路"))
-                } else {
-                    val lineIndex = target.lineIndex.coerceIn(0, detail.lines.lastIndex)
-                    val episodes = detail.lines[lineIndex].episodes
-                    val episodeIndex = if (episodes.isEmpty()) 0 else target.episodeIndex.coerceIn(0, episodes.lastIndex)
-                    // 有的线路给的是网页播放页，先换成页面里的真实媒体地址再交给播放器
-                    when (val playable = resolvePlayPage(detail, lineIndex, episodeIndex)) {
-                        is AppResult.Success ->
-                            AppResult.Success(ResolvedPlayback(playable.value, lineIndex, episodeIndex))
-
-                        is AppResult.Failure -> playable
-                    }
-                }
-            }
+            is AppResult.Success -> resolvePlayback(detailResult.value, target)
         }
+
+    /**
+     * 用已经加载在内存里的详情解析播放目标。
+     * 详情页本来就持有 [detail]，走这里可以省掉一次详情接口请求，外部播放能立刻拉起。
+     */
+    suspend fun resolvePlayback(detail: VodDetail, target: PlaybackTarget): AppResult<ResolvedPlayback> {
+        if (detail.lines.isEmpty()) {
+            return AppResult.Failure(DataError.Empty("该源没有可播放的线路"))
+        }
+        val lineIndex = target.lineIndex.coerceIn(0, detail.lines.lastIndex)
+        val episodes = detail.lines[lineIndex].episodes
+        val episodeIndex = if (episodes.isEmpty()) 0 else target.episodeIndex.coerceIn(0, episodes.lastIndex)
+        // 有的线路给的是网页播放页，先换成页面里的真实媒体地址再交给播放器
+        return when (val playable = resolvePlayPage(detail, lineIndex, episodeIndex)) {
+            is AppResult.Success ->
+                AppResult.Success(ResolvedPlayback(playable.value, lineIndex, episodeIndex))
+
+            is AppResult.Failure -> playable
+        }
+    }
 
     /**
      * 线路地址是 HTML 播放页时，抓页面源码取其中的 m3u8/mp4 地址，
