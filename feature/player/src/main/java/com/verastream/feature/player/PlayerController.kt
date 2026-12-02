@@ -83,11 +83,16 @@ class PlayerController(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            // 附带实际播放的地址（域名+最后一段路径），便于区分是线路地址问题还是解析后的地址问题
+            val where = _state.value.episode?.url?.let(::briefUrl).orEmpty()
+            val detail = if (where.isBlank()) "" else "：$where"
             _state.update {
                 it.copy(
                     loading = false,
                     buffering = false,
-                    error = DataError.Parse("播放失败（${error.errorCodeName}），可尝试切换线路"),
+                    error = DataError.Parse(
+                        "播放失败（${error.errorCodeName}）$detail，可尝试切换线路",
+                    ),
                 )
             }
         }
@@ -311,6 +316,18 @@ class PlayerController(
         url.contains(".flv", ignoreCase = true) -> MimeTypes.VIDEO_FLV
         else -> null
     }
+
+    /** 错误提示里用的简短地址：域名/最后一段路径，不暴露完整参数。 */
+    private fun briefUrl(url: String): String = runCatching {
+        val uri = Uri.parse(url)
+        val host = uri.host.orEmpty()
+        val tail = uri.lastPathSegment.orEmpty()
+        when {
+            host.isBlank() -> tail
+            tail.isBlank() -> host
+            else -> "$host/$tail"
+        }
+    }.getOrDefault("")
 
     private fun applyHeaders(sourceId: Long) {
         scope.launch {
