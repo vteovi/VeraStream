@@ -113,3 +113,7 @@ feature:library         收藏与历史
 - 代码注释使用中文，提交信息使用中文 Conventional Commits（`feat:` / `fix:` / `chore:` 等）。
 - 每个功能点完成后单独提交，不混入无关改动。
 - 构建产物（`*.apk`）不提交到版本库；`local.properties`、签名相关配置属于本机环境配置。
+
+## 开源协议
+
+本项目基于 [GNU General Public License v3.0](LICENSE) 开源发布。你可以自由使用、修改和分发，但衍生作品需同样以 GPLv3 开源，并保留版权声明。
