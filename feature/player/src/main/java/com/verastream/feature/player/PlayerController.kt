@@ -179,6 +179,11 @@ class PlayerController(
         if (player.isPlaying) player.pause() else player.play()
     }
 
+    /** 暂停播放：保留媒体与进度，方便从通知栏或重新进入时继续。 */
+    fun pause() {
+        player?.pause()
+    }
+
     fun seekTo(positionMs: Long) {
         player?.seekTo(positionMs.coerceAtLeast(0L))
         _state.update { it.copy(positionMs = positionMs) }
