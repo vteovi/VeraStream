@@ -24,6 +24,12 @@ data class SearchUiState(
     val history: List<String> = emptyList(),
     /** 是否只搜索指定站点（从分类页进入时为 true）。 */
     val scopedToSource: Boolean = false,
+    /** 当前已加载到第几页（本站搜索分页用）。 */
+    val page: Int = 1,
+    /** 站点返回的总页数。 */
+    val pageCount: Int = 1,
+    /** 正在加载下一页。 */
+    val loadingMore: Boolean = false,
 ) {
     val hasResult: Boolean get() = groups.any { it.hits.isNotEmpty() }
 }
@@ -58,7 +64,15 @@ class SearchViewModel @Inject constructor(
     fun onQueryChange(value: String) {
         searchJob?.cancel()
         _uiState.update {
-            it.copy(query = value, searching = false, searched = false, groups = emptyList())
+            it.copy(
+                query = value,
+                searching = false,
+                searched = false,
+                groups = emptyList(),
+                page = 1,
+                pageCount = 1,
+                loadingMore = false,
+            )
         }
     }
 
@@ -68,17 +82,74 @@ class SearchViewModel @Inject constructor(
         if (value.isBlank()) return
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
-            _uiState.update { it.copy(searching = true, searched = false, groups = emptyList()) }
+            _uiState.update {
+                it.copy(
+                    searching = true,
+                    searched = false,
+                    groups = emptyList(),
+                    page = 1,
+                    pageCount = 1,
+                    loadingMore = false,
+                )
+            }
             vodRepository.search(value, sourceId = scopedSourceId).collect { group ->
                 _uiState.update { state ->
                     // 按返回顺序追加，不再重排：结果边到边排，列表只向下增长，
                     // 免得新插入的源把已有内容顶下去、看起来像停在中间
-                    val merged = state.groups.filterNot { it.sourceId == group.sourceId } + group
-                    state.copy(groups = merged)
+                    val merged = if (state.scopedToSource) {
+                        listOf(group)
+                    } else {
+                        state.groups.filterNot { it.sourceId == group.sourceId } + group
+                    }
+                    state.copy(
+                        groups = merged,
+                        page = 1,
+                        pageCount = group.pageCount.coerceAtLeast(1),
+                    )
                 }
             }
             _uiState.update { it.copy(searching = false, searched = true) }
             searchHistoryRepository.record(value)
+        }
+    }
+
+    /**
+     * 本站搜索加载下一页：滑到底部时由界面调用。
+     * 失败也把页码推进一页，避免同一个坏页被反复请求。
+     */
+    fun loadMore() {
+        val state = _uiState.value
+        if (!state.scopedToSource) return
+        if (state.searching || state.loadingMore) return
+        if (state.page >= state.pageCount) return
+        val keyword = state.query.trim()
+        if (keyword.isBlank()) return
+
+        val nextPage = state.page + 1
+        _uiState.update { it.copy(loadingMore = true) }
+        viewModelScope.launch {
+            val nextGroups = mutableListOf<SearchGroup>()
+            vodRepository.search(keyword, page = nextPage, sourceId = scopedSourceId)
+                .collect { nextGroups += it }
+            _uiState.update { current ->
+                val previous = current.groups.firstOrNull()
+                val loaded = nextGroups.firstOrNull { it.error == null }
+                val groups = if (previous == null || loaded == null) {
+                    current.groups
+                } else {
+                    // 按 vodId 去重，分页边界上重复的影片不重复展示
+                    val hits = previous.hits + loaded.hits.filterNot { hit ->
+                        previous.hits.any { it.vodId == hit.vodId }
+                    }
+                    listOf(previous.copy(hits = hits, page = nextPage))
+                }
+                current.copy(
+                    groups = groups,
+                    page = nextPage,
+                    pageCount = (loaded?.pageCount ?: current.pageCount).coerceAtLeast(1),
+                    loadingMore = false,
+                )
+            }
         }
     }
 
@@ -90,7 +161,15 @@ class SearchViewModel @Inject constructor(
     fun clear() {
         searchJob?.cancel()
         _uiState.update {
-            it.copy(query = "", groups = emptyList(), searching = false, searched = false)
+            it.copy(
+                query = "",
+                groups = emptyList(),
+                searching = false,
+                searched = false,
+                page = 1,
+                pageCount = 1,
+                loadingMore = false,
+            )
         }
     }
 

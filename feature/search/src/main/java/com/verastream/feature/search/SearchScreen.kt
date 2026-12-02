@@ -10,6 +10,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
@@ -34,12 +39,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -140,6 +147,15 @@ fun SearchScreen(
 
                 state.groups.isEmpty() -> EmptyState("没有找到相关内容")
 
+                // 本站搜索：单站点结果用竖向网格展示，滑到底自动加载下一页
+                state.scopedToSource -> ScopedSearchResults(
+                    group = state.groups.first(),
+                    loadingMore = state.loadingMore,
+                    hasMorePages = state.page < state.pageCount,
+                    onOpenDetail = onOpenDetail,
+                    onLoadMore = viewModel::loadMore,
+                )
+
                 else -> LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
@@ -157,6 +173,77 @@ fun SearchScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScopedSearchResults(
+    group: SearchGroup,
+    loadingMore: Boolean,
+    hasMorePages: Boolean,
+    onOpenDetail: (Long, String) -> Unit,
+    onLoadMore: () -> Unit,
+) {
+    val error = group.error
+    if (error != null && group.hits.isEmpty()) {
+        Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+            Text(
+                text = error.toDisplayText(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
+        return
+    }
+    if (group.hits.isEmpty()) {
+        EmptyState("没有找到相关内容")
+        return
+    }
+
+    val gridState = rememberLazyGridState()
+    // 滑到接近底部时提前加载下一页（离开底部还有 6 个时开始请求，滚动不会停顿）
+    LaunchedEffect(gridState, group.hits.size) {
+        snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+            .collect { lastVisible ->
+                if (lastVisible >= group.hits.lastIndex - 6) onLoadMore()
+            }
+    }
+
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(104.dp),
+        state = gridState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        gridItems(group.hits, key = { it.vodId }) { vod ->
+            PosterCard(
+                title = vod.name,
+                posterUrl = vod.pic,
+                subtitle = vod.remarks ?: vod.year,
+                width = null,
+                onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
+            )
+        }
+        if (loadingMore) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        } else if (!hasMorePages) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    text = "没有更多了",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                )
             }
         }
     }
