@@ -91,6 +91,10 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { settingsRepository.setAutoPlayNext(value) }
     }
 
+    fun setExternalPlaylist(value: Boolean) {
+        viewModelScope.launch { settingsRepository.setExternalPlaylist(value) }
+    }
+
     fun setMaxSearchSources(value: Int) {
         viewModelScope.launch { settingsRepository.setMaxSearchSources(value) }
     }

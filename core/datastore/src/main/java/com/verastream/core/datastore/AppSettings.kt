@@ -18,6 +18,8 @@ data class AppSettings(
     val externalPlayerPackage: String = "",
     /** 详情页是否默认走外部播放器（开关状态持久化）。 */
     val useExternalPlayer: Boolean = false,
+    /** 外部播放时是否生成 .m3u 选集列表交给播放器（支持播放列表的播放器才能看到选集）。 */
+    val externalPlaylist: Boolean = false,
     /** 分类页海报尺寸档位（SMALL / MEDIUM / LARGE）。 */
     val posterSize: String = "SMALL",
 ) {

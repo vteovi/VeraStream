@@ -40,6 +40,11 @@
             <data android:scheme="http" />
             <data android:mimeType="application/x-mpegURL" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="content" />
+            <data android:mimeType="audio/x-mpegurl" />
+        </intent>
         <!-- 只声明 scheme、不限类型的老播放器 -->
         <intent>
             <action android:name="android.intent.action.VIEW" />
@@ -82,6 +87,17 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 外部播放时把生成的 .m3u 选集列表交给播放器读取 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 
 </manifest>

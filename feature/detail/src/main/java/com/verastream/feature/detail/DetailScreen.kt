@@ -1,5 +1,6 @@
 package com.verastream.feature.detail
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.rememberAsyncImagePainter
@@ -75,6 +77,7 @@ import com.verastream.core.common.AppResult
 import com.verastream.core.model.PlaybackTarget
 import com.verastream.core.model.VodDetail
 import com.verastream.core.ui.component.ErrorState
+import java.io.File
 import kotlin.math.abs
 import kotlinx.coroutines.launch
 
@@ -83,6 +86,17 @@ private const val LINE_SWIPE_THRESHOLD_FRACTION = 0.18f
 
 /** 详情页海报的目标高度：竖版按这个高度、横版按比例加宽，两者视觉体量一致。 */
 private val POSTER_HEIGHT = 300.dp
+
+/** 把选集列表写到缓存目录，返回可共享给外部播放器的 content:// 地址；失败返回 null。 */
+private fun writePlaylistFile(context: Context, title: String, content: String): Uri? = runCatching {
+    val dir = File(context.cacheDir, "playlists").apply { mkdirs() }
+    // 只保留最新一份，避免缓存目录越攒越多
+    dir.listFiles()?.forEach { it.delete() }
+    val name = title.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(40).ifBlank { "playlist" }
+    val file = File(dir, "$name.m3u")
+    file.writeText(content)
+    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+}.getOrNull()
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -102,8 +116,15 @@ fun DetailScreen(
             when (val result = viewModel.resolveExternal(episodeIndex, fromResume)) {
                 is AppResult.Success -> {
                     val play = result.value
+                    // 有选集列表时传一个 .m3u 文件，播放器自己解析选集；否则直接传当前集地址
+                    val playlistUri = play.playlistM3u?.let { writePlaylistFile(context, play.title, it) }
                     val intent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(Uri.parse(play.url), "video/*")
+                        if (playlistUri != null) {
+                            setDataAndType(playlistUri, "audio/x-mpegurl")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        } else {
+                            setDataAndType(Uri.parse(play.url), "video/*")
+                        }
                         if (play.packageName.isNotBlank()) setPackage(play.packageName)
                         // 各家播放器读的键不一致：系统约定的 EXTRA_TITLE 和常见的 "title" 都带上
                         putExtra(Intent.EXTRA_TITLE, play.title)

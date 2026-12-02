@@ -36,7 +36,13 @@ data class DetailUiState(
 }
 
 /** 外部播放所需的最终地址、目标播放器（空包名=系统默认选择器）和显示名称。 */
-data class ExternalPlay(val url: String, val packageName: String, val title: String)
+data class ExternalPlay(
+    val url: String,
+    val packageName: String,
+    val title: String,
+    /** 选集列表（m3u 内容）；为空表示只传当前这一集。 */
+    val playlistM3u: String? = null,
+)
 
 @HiltViewModel
 class DetailViewModel @Inject constructor(
@@ -180,7 +186,7 @@ class DetailViewModel @Inject constructor(
             is AppResult.Success -> {
                 val url = result.value.episode?.url
                     ?: return AppResult.Failure(DataError.Empty("该分集没有可播放地址"))
-                val packageName = settingsRepository.current().externalPlayerPackage
+                val settings = settingsRepository.current()
                 // 外部播放器一般用标题显示在通知/界面标题栏，这里带上"剧名 + 集名"
                 val vodName = result.value.detail.summary.name
                 val episodeName = result.value.episode?.name.orEmpty()
@@ -189,8 +195,49 @@ class DetailViewModel @Inject constructor(
                     vodName.isBlank() -> episodeName
                     else -> "$vodName $episodeName"
                 }
-                AppResult.Success(ExternalPlay(url = url, packageName = packageName, title = title))
+                val playlist = if (settings.externalPlaylist) {
+                    buildPlaylistM3u(result.value.detail, result.value.lineIndex, result.value.episodeIndex)
+                } else {
+                    null
+                }
+                AppResult.Success(
+                    ExternalPlay(
+                        url = url,
+                        packageName = settings.externalPlayerPackage,
+                        title = title,
+                        playlistM3u = playlist,
+                    ),
+                )
             }
         }
+    }
+
+    /**
+     * 生成 .m3u 选集列表：从当前集开始排，只写入看起来是媒体文件的地址
+     * （网页播放页这类地址外部播放器也放不了，直接跳过）。可用分集不足两集时返回 null。
+     */
+    private fun buildPlaylistM3u(detail: VodDetail, lineIndex: Int, episodeIndex: Int): String? {
+        val episodes = detail.lines.getOrNull(lineIndex)?.episodes.orEmpty()
+            .filter { it.playable && it.url.looksLikeMediaUrl() }
+        if (episodes.size <= 1) return null
+        val start = episodes.indexOfFirst { it.index == episodeIndex + 1 }.takeIf { it >= 0 } ?: 0
+        val ordered = episodes.drop(start) + episodes.take(start)
+        return buildString {
+            appendLine("#EXTM3U")
+            ordered.forEach { episode ->
+                appendLine("#EXTINF:-1,${detail.summary.name} ${episode.name}".trim())
+                appendLine(episode.url)
+            }
+        }
+    }
+
+    /** 粗略判断地址是不是媒体文件，避免把网页播放页写进播放列表。 */
+    private fun String.looksLikeMediaUrl(): Boolean {
+        val lower = lowercase()
+        return MEDIA_EXTENSIONS.any { lower.contains(it) }
+    }
+
+    private companion object {
+        val MEDIA_EXTENSIONS = listOf(".m3u8", ".mp4", ".flv", ".mkv", ".ts", ".mpd")
     }
 }
