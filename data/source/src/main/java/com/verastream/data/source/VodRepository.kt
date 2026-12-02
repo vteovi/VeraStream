@@ -295,14 +295,20 @@ class VodRepository @Inject constructor(
     /**
      * 聚合搜索：每个源独立并发，结果按完成顺序逐个发出，
      * 单源失败只体现在该组的 `error` 上。
+     * [sourceId] 不为空时只搜索这一个源（分类页的“本站搜索”）。
      */
-    fun search(keyword: String, page: Int = 1): Flow<SearchGroup> = channelFlow {
+    fun search(keyword: String, page: Int = 1, sourceId: Long? = null): Flow<SearchGroup> = channelFlow {
         val trimmed = keyword.trim()
         if (trimmed.isEmpty()) return@channelFlow
 
         val settings = settingsRepository.current()
-        val sources = withContext(dispatchers.io) { sourceDao.getUsable() }
-            .take(settings.maxSearchSources)
+        val sources = withContext(dispatchers.io) {
+            if (sourceId != null) {
+                listOfNotNull(sourceDao.getById(sourceId))
+            } else {
+                sourceDao.getUsable().take(settings.maxSearchSources)
+            }
+        }
         val semaphore = Semaphore(SEARCH_CONCURRENCY)
 
         sources.forEach { entity ->

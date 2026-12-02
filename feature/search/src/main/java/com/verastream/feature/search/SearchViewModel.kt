@@ -1,5 +1,6 @@
 package com.verastream.feature.search
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.verastream.core.model.SearchGroup
@@ -21,6 +22,8 @@ data class SearchUiState(
     val searched: Boolean = false,
     val groups: List<SearchGroup> = emptyList(),
     val history: List<String> = emptyList(),
+    /** 是否只搜索指定站点（从分类页进入时为 true）。 */
+    val scopedToSource: Boolean = false,
 ) {
     val hasResult: Boolean get() = groups.any { it.hits.isNotEmpty() }
 }
@@ -29,9 +32,16 @@ data class SearchUiState(
 class SearchViewModel @Inject constructor(
     private val vodRepository: VodRepository,
     private val searchHistoryRepository: SearchHistoryRepository,
+    savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(SearchUiState())
+    /** 从分类页进入时带上站点 id，只搜这一个源；-1 表示全站聚合搜索。 */
+    private val scopedSourceId: Long? =
+        savedStateHandle.get<Long>("sourceId")?.takeIf { it > 0L }
+
+    private val _uiState = MutableStateFlow(
+        SearchUiState(scopedToSource = scopedSourceId != null),
+    )
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
 
     private var searchJob: Job? = null
@@ -59,7 +69,7 @@ class SearchViewModel @Inject constructor(
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             _uiState.update { it.copy(searching = true, searched = false, groups = emptyList()) }
-            vodRepository.search(value).collect { group ->
+            vodRepository.search(value, sourceId = scopedSourceId).collect { group ->
                 _uiState.update { state ->
                     // 按返回顺序追加，不再重排：结果边到边排，列表只向下增长，
                     // 免得新插入的源把已有内容顶下去、看起来像停在中间

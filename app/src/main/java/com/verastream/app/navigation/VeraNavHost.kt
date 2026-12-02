@@ -19,7 +19,7 @@ import com.verastream.feature.settings.SourcesScreen
 
 object Routes {
     const val HOME = "home"
-    const val SEARCH = "search"
+    const val SEARCH = "search?sourceId={sourceId}"
     const val LIBRARY = "library"
     const val SOURCES = "sources"
     const val SETTINGS = "settings"
@@ -27,6 +27,9 @@ object Routes {
     const val BROWSE = "browse/{sourceId}?title={title}"
 
     fun detail(sourceId: Long, vodId: String) = "detail/$sourceId/$vodId"
+
+    /** 搜索页：传入站点 id 表示只搜这一个源，不传则全站聚合搜索。 */
+    fun search(sourceId: Long? = null) = "search?sourceId=${sourceId ?: -1L}"
 
     fun browse(sourceId: Long, title: String) =
         "browse/$sourceId?title=${java.net.URLEncoder.encode(title, "UTF-8")}"
@@ -42,14 +45,22 @@ fun VeraNavHost() {
             HomeScreen(
                 onOpenDetail = { sourceId, vodId -> navController.navigate(Routes.detail(sourceId, vodId)) },
                 onOpenBrowse = { sourceId, name -> navController.navigate(Routes.browse(sourceId, name)) },
-                onOpenSearch = { navController.navigate(Routes.SEARCH) },
+                onOpenSearch = { navController.navigate(Routes.search()) },
                 onOpenSources = { navController.navigate(Routes.SOURCES) },
                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                 onOpenLibrary = { navController.navigate(Routes.LIBRARY) },
             )
         }
 
-        composable(Routes.SEARCH) {
+        composable(
+            route = Routes.SEARCH,
+            arguments = listOf(
+                navArgument("sourceId") {
+                    type = NavType.LongType
+                    defaultValue = -1L
+                },
+            ),
+        ) {
             SearchScreen(
                 onBack = { navController.popBackStack() },
                 onOpenDetail = { sourceId, vodId -> navController.navigate(Routes.detail(sourceId, vodId)) },
@@ -97,10 +108,12 @@ fun VeraNavHost() {
                 },
             ),
         ) { entry ->
+            val sourceId = entry.arguments?.getLong("sourceId") ?: 0L
             BrowseScreen(
                 title = entry.arguments?.getString("title").orEmpty(),
                 onBack = { navController.popBackStack() },
                 onOpenDetail = { sourceId, vodId -> navController.navigate(Routes.detail(sourceId, vodId)) },
+                onOpenSearch = { navController.navigate(Routes.search(sourceId)) },
             )
         }
     }

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CropLandscape
 import androidx.compose.material.icons.filled.CropPortrait
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ViewStream
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -92,6 +93,7 @@ fun BrowseScreen(
     title: String,
     onBack: () -> Unit,
     onOpenDetail: (sourceId: Long, vodId: String) -> Unit,
+    onOpenSearch: () -> Unit,
     viewModel: BrowseViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -206,6 +208,10 @@ fun BrowseScreen(
                     containerColor = MaterialTheme.colorScheme.background,
                 ),
                 actions = {
+                    // 本站搜索：只在这个源里搜，不跑全站聚合
+                    IconButton(onClick = onOpenSearch) {
+                        Icon(Icons.Filled.Search, contentDescription = "在本站搜索")
+                    }
                     // 点按依次切换：竖向海报 → 横向海报(16:10) → 瀑布流；
                     // 长按弹出菜单，选择海报图片尺寸（小 / 中 / 大）
                     Box {

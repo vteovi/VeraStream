@@ -74,7 +74,7 @@ fun SearchScreen(
                     TextField(
                         value = state.query,
                         onValueChange = viewModel::onQueryChange,
-                        placeholder = { Text("搜索影片") },
+                        placeholder = { Text(if (state.scopedToSource) "在本站搜索" else "搜索影片") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -114,6 +114,7 @@ fun SearchScreen(
             when {
                 state.query.isBlank() -> SearchHistory(
                     history = state.history,
+                    scoped = state.scopedToSource,
                     onPick = viewModel::useKeyword,
                     onClear = viewModel::clearHistory,
                 )
@@ -164,6 +165,7 @@ fun SearchScreen(
 @Composable
 private fun SearchHistory(
     history: List<String>,
+    scoped: Boolean,
     onPick: (String) -> Unit,
     onClear: () -> Unit,
 ) {
@@ -183,7 +185,7 @@ private fun SearchHistory(
         }
         if (history.isEmpty()) {
             Text(
-                text = "输入片名开始多源聚合搜索",
+                text = if (scoped) "输入片名在本站内搜索" else "输入片名开始多源聚合搜索",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
