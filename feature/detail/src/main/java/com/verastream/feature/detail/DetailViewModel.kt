@@ -27,6 +27,8 @@ data class DetailUiState(
     val isFavorite: Boolean = false,
     val resume: WatchHistoryEntry? = null,
     val selectedLine: Int = 0,
+    /** 用户在本页手动点过线路：此时播放必须用这条线路，不能被默认逻辑改回第一条。 */
+    val linePickedByUser: Boolean = false,
     /** 是否改用外部播放器：开启后"开始播放"与选集都走外部播放。 */
     val useExternalPlayer: Boolean = false,
 ) {
@@ -70,7 +72,7 @@ class DetailViewModel @Inject constructor(
                     resume = resume,
                     selectedLine = when (val detail = state.detail) {
                         null -> resume?.lineIndex ?: state.selectedLine
-                        else -> selectPlayableLine(detail, resume?.lineIndex ?: state.selectedLine)
+                        else -> resolveLineIndex(detail, resume?.lineIndex ?: state.selectedLine, state.linePickedByUser)
                     },
                 )
             }
@@ -85,7 +87,7 @@ class DetailViewModel @Inject constructor(
                     it.copy(
                         loading = false,
                         detail = result.value,
-                        selectedLine = selectPlayableLine(result.value, it.selectedLine),
+                        selectedLine = resolveLineIndex(result.value, it.selectedLine, it.linePickedByUser),
                     )
                 }
 
@@ -97,7 +99,7 @@ class DetailViewModel @Inject constructor(
     }
 
     fun selectLine(index: Int) {
-        _uiState.update { it.copy(selectedLine = index) }
+        _uiState.update { it.copy(selectedLine = index, linePickedByUser = true) }
     }
 
     /** 切换内/外部播放：开启后开始播放与选集都交给外部播放器，并记住这次选择。 */
@@ -107,15 +109,18 @@ class DetailViewModel @Inject constructor(
     }
 
     /**
-     * 选出默认线路：m3u8 线路兼容性最好，优先选中；
-     * 没有 m3u8 时沿用指定线路（如上次观看的），它不可播再回退到第一条可播放的，
-     * 避免默认选中空线路导致点"开始播放"没反应。
+     * 选出实际使用的线路。
+     * [honorPreferred] 为 true（用户手动点过线路）时优先用这条，只有它完全不可播才回退；
+     * 为 false 时走默认策略：m3u8 线路排在最前，所以优先选第一条能播的 m3u8 线路。
      */
-    private fun selectPlayableLine(detail: VodDetail, preferred: Int): Int {
+    private fun resolveLineIndex(detail: VodDetail, preferred: Int, honorPreferred: Boolean): Int {
         val lines = detail.lines
         if (lines.isEmpty()) return 0
+        if (honorPreferred && preferred in lines.indices) {
+            val line = lines[preferred]
+            if (line.hasPlayableM3u8 || line.episodes.any { it.playable }) return preferred
+        }
         lines.indexOfFirst { it.hasPlayableM3u8 }.takeIf { it >= 0 }?.let { return it }
-        if (preferred in lines.indices && lines[preferred].episodes.any { it.playable }) return preferred
         return lines.indexOfFirst { it.episodes.any { it.playable } }.takeIf { it >= 0 } ?: 0
     }
 
@@ -136,14 +141,16 @@ class DetailViewModel @Inject constructor(
         val state = _uiState.value
         val detail = state.detail ?: return null
         val resume = state.resume
-        // 兜底：手动选中的线路没有可播放分集时，自动改用第一条能播的
-        val lineIndex = selectPlayableLine(detail, state.selectedLine)
+        // 用户手动选过线路就用它（不可播时自动回退），否则按默认策略选
+        val lineIndex = resolveLineIndex(detail, state.selectedLine, state.linePickedByUser)
+        // 续播只在"还没有换过线路"时生效：换了线路后分集序号对不上，从第一集重新开始
+        val resumeUsable = resume != null && resume.lineIndex == lineIndex
         val targetEpisode = when {
             episodeIndex != null -> episodeIndex
-            fromResume && resume != null -> resume.episodeIndex
+            fromResume && resumeUsable -> resume.episodeIndex
             else -> 0
         }
-        val position = if (fromResume && resume != null && resume.episodeIndex == targetEpisode) {
+        val position = if (fromResume && resumeUsable && resume.episodeIndex == targetEpisode) {
             resume.positionMs
         } else {
             0L
