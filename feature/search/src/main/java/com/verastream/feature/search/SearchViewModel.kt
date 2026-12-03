@@ -13,6 +13,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -33,7 +34,7 @@ data class SearchUiState(
     val loadingMore: Boolean = false,
     /** 本站海报展示方式，沿用该源在分类页的选择。 */
     val layout: String = "Poster",
-    /** 海报尺寸档位，与分类页共用同一份全局设置。 */
+    /** 海报尺寸档位：优先用该站点自己的设置，没有则用设置里的默认尺寸。 */
     val posterSize: String = "Small",
 ) {
     val hasResult: Boolean get() = groups.any { it.hits.isNotEmpty() }
@@ -73,8 +74,13 @@ class SearchViewModel @Inject constructor(
                 }
             }
             viewModelScope.launch {
-                settingsRepository.flow.collect { settings ->
-                    _uiState.update { it.copy(posterSize = settings.posterSize) }
+                combine(
+                    settingsRepository.posterSize(sourceId),
+                    settingsRepository.flow,
+                ) { siteSize, settings ->
+                    siteSize ?: settings.defaultPosterSize
+                }.collect { name ->
+                    _uiState.update { it.copy(posterSize = name) }
                 }
             }
         }

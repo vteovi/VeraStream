@@ -15,6 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -27,7 +28,7 @@ data class BrowseUiState(
     val page: Int = 1,
     val hasNext: Boolean = false,
     val error: DataError? = null,
-    /** 海报尺寸档位（PosterSize 的 name），持久化在设置里。 */
+    /** 海报尺寸档位（PosterSize 的 name）：站点自己设置过就用站点的，否则用默认尺寸。 */
     val posterSize: String = "SMALL",
     /** 该源上次用的显示模式（BrowseLayout 的 name），按源持久化。 */
     val layout: String = "Poster",
@@ -68,10 +69,15 @@ class BrowseViewModel @Inject constructor(
 
     init {
         loadCategories()
-        // 海报尺寸是全局设置，进入任意分类页都沿用上次的选择
+        // 海报尺寸按源记忆：本站点设置过就用本站点的，没设置过回落到设置里的默认尺寸
         viewModelScope.launch {
-            settingsRepository.flow.collect { settings ->
-                _uiState.update { it.copy(posterSize = settings.posterSize) }
+            combine(
+                settingsRepository.posterSize(sourceId),
+                settingsRepository.flow,
+            ) { siteSize, settings ->
+                siteSize ?: settings.defaultPosterSize
+            }.collect { name ->
+                _uiState.update { it.copy(posterSize = name) }
             }
         }
         // 显示模式按源记忆：每个源可以是竖版/横版/瀑布流
@@ -88,10 +94,10 @@ class BrowseViewModel @Inject constructor(
         viewModelScope.launch { settingsRepository.setBrowseLayout(sourceId, layoutName) }
     }
 
-    /** 切换海报尺寸并持久化。 */
+    /** 切换本站点的海报尺寸并持久化（只影响当前站点）。 */
     fun setPosterSize(sizeName: String) {
         _uiState.update { it.copy(posterSize = sizeName) }
-        viewModelScope.launch { settingsRepository.setPosterSize(sizeName) }
+        viewModelScope.launch { settingsRepository.setPosterSize(sourceId, sizeName) }
     }
 
     private fun loadCategories() {

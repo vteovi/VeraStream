@@ -49,6 +49,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.verastream.core.model.AccentPalette
 import com.verastream.core.model.DarkMode
+import com.verastream.core.ui.component.PosterSizeSpec
 import com.verastream.core.ui.theme.color
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -129,6 +130,26 @@ fun SettingsScreen(
                                             .background(palette.color()),
                                     )
                                 },
+                            )
+                        }
+                    }
+                }
+            }
+
+            item {
+                Column {
+                    Text(
+                        text = "默认海报尺寸",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // 站点在分类页自己选过尺寸时优先用站点的，没选过才用这里的默认值
+                        PosterSizeSpec.entries.forEach { size ->
+                            FilterChip(
+                                selected = PosterSizeSpec.fromName(settings.defaultPosterSize) == size,
+                                onClick = { viewModel.setDefaultPosterSize(size.name) },
+                                label = { Text(size.label) },
                             )
                         }
                     }

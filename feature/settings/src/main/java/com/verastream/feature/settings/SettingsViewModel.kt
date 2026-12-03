@@ -40,6 +40,11 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { settingsRepository.setDarkMode(mode) }
     }
 
+    /** 默认海报尺寸：站点没有单独设置过尺寸时使用。 */
+    fun setDefaultPosterSize(sizeName: String) {
+        viewModelScope.launch { settingsRepository.setDefaultPosterSize(sizeName) }
+    }
+
     fun setExternalPlayer(packageName: String) {
         viewModelScope.launch { settingsRepository.setExternalPlayer(packageName) }
     }

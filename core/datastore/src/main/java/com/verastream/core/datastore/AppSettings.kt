@@ -18,8 +18,8 @@ data class AppSettings(
     val externalPlayerPackage: String = "",
     /** 详情页是否默认走外部播放器（开关状态持久化）。 */
     val useExternalPlayer: Boolean = false,
-    /** 分类页海报尺寸档位（SMALL / MEDIUM / LARGE）。 */
-    val posterSize: String = "SMALL",
+    /** 默认海报尺寸档位（SMALL / MEDIUM / LARGE）；站点自己设置过尺寸时优先用站点的。 */
+    val defaultPosterSize: String = "SMALL",
 ) {
     companion object {
         const val DEFAULT_USER_AGENT =

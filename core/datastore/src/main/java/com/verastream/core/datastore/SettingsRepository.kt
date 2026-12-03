@@ -40,7 +40,9 @@ class SettingsRepository @Inject constructor(
         val maxSearchSources = intPreferencesKey("max_search_sources")
         val externalPlayer = stringPreferencesKey("external_player_package")
         val useExternalPlayer = booleanPreferencesKey("use_external_player")
-        val posterSize = stringPreferencesKey("poster_size")
+        val defaultPosterSize = stringPreferencesKey("default_poster_size")
+        /** 旧版本的全局海报尺寸，升级后作为默认海报尺寸的初值。 */
+        val legacyPosterSize = stringPreferencesKey("poster_size")
     }
 
     val flow: Flow<AppSettings> = context.settingsDataStore.data
@@ -65,7 +67,9 @@ class SettingsRepository @Inject constructor(
                 maxSearchSources = prefs[Keys.maxSearchSources] ?: defaults.maxSearchSources,
                 externalPlayerPackage = prefs[Keys.externalPlayer] ?: defaults.externalPlayerPackage,
                 useExternalPlayer = prefs[Keys.useExternalPlayer] ?: defaults.useExternalPlayer,
-                posterSize = prefs[Keys.posterSize] ?: defaults.posterSize,
+                defaultPosterSize = prefs[Keys.defaultPosterSize]
+                    ?: prefs[Keys.legacyPosterSize]
+                    ?: defaults.defaultPosterSize,
             )
         }
 
@@ -96,8 +100,19 @@ class SettingsRepository @Inject constructor(
     /** 记住详情页的内/外部播放开关，下次进入详情页沿用。 */
     suspend fun setUseExternalPlayer(value: Boolean) = edit { it[Keys.useExternalPlayer] = value }
 
-    /** 记住分类页选的海报尺寸，换分类/重进应用都沿用。 */
-    suspend fun setPosterSize(value: String) = edit { it[Keys.posterSize] = value }
+    /** 默认海报尺寸：站点没有单独设置过尺寸时用它。 */
+    suspend fun setDefaultPosterSize(value: String) = edit { it[Keys.defaultPosterSize] = value }
+
+    /** 每个源自己的海报尺寸，按源独立记忆；没设置过返回 null，由调用方回落到默认尺寸。 */
+    fun posterSize(sourceId: Long): Flow<String?> = context.settingsDataStore.data
+        .catch { error ->
+            if (error is IOException) emit(emptyPreferences()) else throw error
+        }
+        .map { it[posterSizeKey(sourceId)] }
+
+    suspend fun setPosterSize(sourceId: Long, value: String) = edit { it[posterSizeKey(sourceId)] = value }
+
+    private fun posterSizeKey(sourceId: Long) = stringPreferencesKey("poster_size_$sourceId")
 
     /** 每个源的分类页显示模式（Poster / Landscape / Waterfall），按源独立记忆。 */
     fun browseLayout(sourceId: Long): Flow<String?> = context.settingsDataStore.data
