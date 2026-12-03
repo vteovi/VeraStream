@@ -2,7 +2,8 @@ package com.verastream.core.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val Background = Color(0xFF0E0F12)
+/** 深色主题背景：纯黑，OLED 屏下像素不发光，更省电也更沉浸。 */
+val Background = Color(0xFF000000)
 val Surface = Color(0xFF16181F)
 val SurfaceVariant = Color(0xFF1F222C)
 val SurfaceElevated = Color(0xFF23262F)
