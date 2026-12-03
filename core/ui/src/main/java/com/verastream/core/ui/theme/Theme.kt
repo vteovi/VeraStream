@@ -33,6 +33,9 @@ fun veraColorScheme(accent: AccentPalette): ColorScheme {
         onPrimary = onPrimary,
         primaryContainer = lerp(Background, primary, 0.22f),
         onPrimaryContainer = TextPrimary,
+        // 选中标签（分类页标签栏、设置页选项）的底色：跟随主色，避免用 Material3 默认的紫色
+        secondaryContainer = lerp(Background, primary, 0.32f),
+        onSecondaryContainer = TextPrimary,
         secondary = lerp(primary, TextPrimary, 0.35f),
         onSecondary = onPrimary,
         background = Background,
@@ -55,6 +58,9 @@ fun veraLightColorScheme(accent: AccentPalette): ColorScheme {
         onPrimary = Color.White,
         primaryContainer = lerp(Color.White, primary, 0.15f),
         onPrimaryContainer = LightTextPrimary,
+        // 选中标签的底色：浅色主题下用主色调出来的浅蓝（主色为蓝时）
+        secondaryContainer = lerp(Color.White, primary, 0.22f),
+        onSecondaryContainer = LightTextPrimary,
         secondary = lerp(primary, LightTextPrimary, 0.35f),
         onSecondary = Color.White,
         background = LightBackground,
