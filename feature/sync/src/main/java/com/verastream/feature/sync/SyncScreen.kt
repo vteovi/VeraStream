@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -47,15 +49,15 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 
 /**
  * 局域网设备同步。
@@ -72,11 +74,14 @@ fun SyncScreen(
     viewModel: SyncViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val pagerState = rememberPagerState(pageCount = { 2 })
+    val scope = rememberCoroutineScope()
 
-    // 切到「连接同步」时启动自动发现，切走就停止
-    LaunchedEffect(tab) {
-        if (tab == 1) viewModel.startDiscovery() else viewModel.stopDiscovery()
+    // 停在「连接同步」时启动自动发现，滑回共享页就停止
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }.collect { page ->
+            if (page == 1) viewModel.startDiscovery() else viewModel.stopDiscovery()
+        }
     }
 
     Scaffold(
@@ -96,16 +101,30 @@ fun SyncScreen(
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             TabRow(
-                selectedTabIndex = tab,
+                selectedTabIndex = pagerState.currentPage,
                 containerColor = MaterialTheme.colorScheme.background,
             ) {
-                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("开启共享") })
-                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("连接同步") })
+                Tab(
+                    selected = pagerState.currentPage == 0,
+                    onClick = { scope.launch { pagerState.animateScrollToPage(0) } },
+                    text = { Text("开启共享") },
+                )
+                Tab(
+                    selected = pagerState.currentPage == 1,
+                    onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
+                    text = { Text("连接同步") },
+                )
             }
-            if (tab == 0) {
-                SharePane(state, viewModel)
-            } else {
-                PullPane(state, viewModel)
+            // 两栏支持左右滑动切换，与点标签保持一致
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.weight(1f),
+            ) { page ->
+                if (page == 0) {
+                    SharePane(state, viewModel)
+                } else {
+                    PullPane(state, viewModel)
+                }
             }
         }
     }
