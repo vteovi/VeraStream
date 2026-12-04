@@ -15,6 +15,13 @@ interface FavoriteDao {
     @Query("SELECT * FROM favorites ORDER BY added_at DESC")
     fun observeAll(): Flow<List<FavoriteEntity>>
 
+    /** 导出给设备同步用。 */
+    @Query("SELECT * FROM favorites ORDER BY added_at DESC")
+    suspend fun getAll(): List<FavoriteEntity>
+
+    @Query("SELECT * FROM favorites WHERE source_id = :sourceId AND vod_id = :vodId")
+    suspend fun get(sourceId: Long, vodId: String): FavoriteEntity?
+
     @Query("SELECT EXISTS(SELECT 1 FROM favorites WHERE source_id = :sourceId AND vod_id = :vodId)")
     fun observeIsFavorite(sourceId: Long, vodId: String): Flow<Boolean>
 
@@ -33,6 +40,10 @@ interface WatchHistoryDao {
 
     @Query("SELECT * FROM watch_history WHERE source_id = :sourceId AND vod_id = :vodId")
     suspend fun get(sourceId: Long, vodId: String): WatchHistoryEntity?
+
+    /** 导出给设备同步用。 */
+    @Query("SELECT * FROM watch_history ORDER BY updated_at DESC")
+    suspend fun getAll(): List<WatchHistoryEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: WatchHistoryEntity)

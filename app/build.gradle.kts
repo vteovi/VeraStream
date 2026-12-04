@@ -22,8 +22,8 @@ android {
         applicationId = "com.verastream.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 38
-        versionName = "0.22.0"
+        versionCode = 42
+        versionName = "0.25.1"
     }
 
     signingConfigs {
@@ -88,6 +88,7 @@ dependencies {
     implementation(project(":feature:player"))
     implementation(project(":feature:settings"))
     implementation(project(":feature:library"))
+    implementation(project(":feature:sync"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

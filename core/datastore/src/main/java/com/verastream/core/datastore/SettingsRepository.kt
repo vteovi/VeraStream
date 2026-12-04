@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.verastream.core.model.AccentPalette
 import com.verastream.core.model.DarkMode
@@ -17,10 +18,15 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+
+/** 一项原始设置：类型用于还原 DataStore 的值类型，值统一转成字符串传输。 */
+data class RawPreference(val type: String, val value: String)
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
 
@@ -112,7 +118,7 @@ class SettingsRepository @Inject constructor(
 
     suspend fun setPosterSize(sourceId: Long, value: String) = edit { it[posterSizeKey(sourceId)] = value }
 
-    private fun posterSizeKey(sourceId: Long) = stringPreferencesKey("poster_size_$sourceId")
+    private fun posterSizeKey(sourceId: Long) = stringPreferencesKey("$KEY_POSTER_SIZE$sourceId")
 
     /** 每个源的分类页显示模式（Poster / Landscape / Waterfall），按源独立记忆。 */
     fun browseLayout(sourceId: Long): Flow<String?> = context.settingsDataStore.data
@@ -123,9 +129,65 @@ class SettingsRepository @Inject constructor(
 
     suspend fun setBrowseLayout(sourceId: Long, value: String) = edit { it[browseLayoutKey(sourceId)] = value }
 
-    private fun browseLayoutKey(sourceId: Long) = stringPreferencesKey("browse_layout_$sourceId")
+    private fun browseLayoutKey(sourceId: Long) = stringPreferencesKey("$KEY_BROWSE_LAYOUT$sourceId")
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.settingsDataStore.edit(block)
+    }
+
+    /**
+     * 导出全部原始设置，供设备同步使用。
+     * 按源存储的键（海报尺寸、显示模式）原样带出，源 id 由调用方按接口地址重新映射。
+     */
+    suspend fun snapshot(): Map<String, RawPreference> = withContext(Dispatchers.IO) {
+        context.settingsDataStore.data.first().asMap().mapNotNull { (key, value) ->
+            when (value) {
+                is Boolean -> key.name to RawPreference("boolean", value.toString())
+                is Int -> key.name to RawPreference("int", value.toString())
+                is Long -> key.name to RawPreference("long", value.toString())
+                is Float -> key.name to RawPreference("float", value.toString())
+                is String -> key.name to RawPreference("string", value)
+                // 字符串集合用不可见字符拼起来，避免值里本身带逗号
+                is Set<*> -> key.name to RawPreference(
+                    "stringSet",
+                    value.filterIsInstance<String>().sorted().joinToString(SEPARATOR),
+                )
+
+                else -> null
+            }
+        }.toMap()
+    }
+
+    /** 把同步过来的设置写回本机，键不存在时新建、已存在时覆盖，不清理其它设置。 */
+    suspend fun applySnapshot(entries: Map<String, RawPreference>) = edit { prefs ->
+        entries.forEach { (name, raw) ->
+            when (raw.type) {
+                "boolean" -> raw.value.toBooleanStrictOrNull()
+                    ?.let { prefs[booleanPreferencesKey(name)] = it }
+
+                "int" -> raw.value.toIntOrNull()?.let { prefs[intPreferencesKey(name)] = it }
+                "long" -> raw.value.toLongOrNull()?.let { prefs[longPreferencesKey(name)] = it }
+                "float" -> raw.value.toFloatOrNull()?.let { prefs[floatPreferencesKey(name)] = it }
+                "string" -> prefs[stringPreferencesKey(name)] = raw.value
+                "stringSet" -> {
+                    val set = raw.value.split(SEPARATOR).filter { it.isNotEmpty() }.toSet()
+                    prefs[stringSetPreferencesKey(name)] = set
+                }
+            }
+        }
+    }
+
+    companion object {
+        /** 按源存储的设置项前缀：同步到另一台设备时，需要把键里的源 id 换成对方的 id。 */
+        const val KEY_POSTER_SIZE = "poster_size_"
+        const val KEY_BROWSE_LAYOUT = "browse_layout_"
+
+        private const val SEPARATOR = "\u0001"
+
+        private val perSourceKeyPrefixes = listOf(KEY_POSTER_SIZE, KEY_BROWSE_LAYOUT)
+
+        /** 若该设置键是按源存的，返回它的前缀；不是则返回 null。 */
+        fun perSourcePrefix(key: String): String? =
+            perSourceKeyPrefixes.firstOrNull { key.startsWith(it) }
     }
 }

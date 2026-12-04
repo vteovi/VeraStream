@@ -16,6 +16,7 @@ import com.verastream.feature.player.PlayerActivity
 import com.verastream.feature.search.SearchScreen
 import com.verastream.feature.settings.SettingsScreen
 import com.verastream.feature.settings.SourcesScreen
+import com.verastream.feature.sync.SyncScreen
 
 object Routes {
     const val HOME = "home"
@@ -23,6 +24,7 @@ object Routes {
     const val LIBRARY = "library"
     const val SOURCES = "sources"
     const val SETTINGS = "settings"
+    const val SYNC = "sync"
     const val DETAIL = "detail/{sourceId}/{vodId}"
     const val BROWSE = "browse/{sourceId}?title={title}"
 
@@ -81,7 +83,14 @@ fun VeraNavHost() {
         }
 
         composable(Routes.SETTINGS) {
-            SettingsScreen(onBack = { navController.popBackStack() })
+            SettingsScreen(
+                onBack = { navController.popBackStack() },
+                onOpenSync = { navController.navigate(Routes.SYNC) },
+            )
+        }
+
+        composable(Routes.SYNC) {
+            SyncScreen(onBack = { navController.popBackStack() })
         }
 
         composable(

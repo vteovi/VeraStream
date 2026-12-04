@@ -56,6 +56,7 @@ import com.verastream.core.ui.theme.color
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
+    onOpenSync: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -286,6 +287,16 @@ fun SettingsScreen(
                     label = { Text("参与搜索的源数量上限") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            item { HorizontalDivider() }
+            item { SectionTitle("数据") }
+            item {
+                HeaderRow(
+                    title = "设备同步",
+                    value = "局域网内与另一台设备互传视频源、配置、收藏与播放记录",
+                    onClick = onOpenSync,
                 )
             }
 
