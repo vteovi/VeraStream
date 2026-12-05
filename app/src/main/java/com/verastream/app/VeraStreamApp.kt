@@ -51,6 +51,7 @@ class VeraStreamApp : Application(), SingletonImageLoader.Factory {
                     .maxSizeBytes(DISK_CACHE_BYTES)
                     .build()
             }
+            // 海报换图并不频繁：磁盘缓存命中就直接显示，不命中再走网络。
             .crossfade(true)
             .build()
 

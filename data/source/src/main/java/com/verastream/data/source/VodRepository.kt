@@ -5,6 +5,7 @@ import com.verastream.core.common.AppResult
 import com.verastream.core.common.originOf
 import com.verastream.core.database.dao.CategoryDao
 import com.verastream.core.database.dao.SourceDao
+import com.verastream.core.database.entity.SourceEntity
 import com.verastream.core.database.toEntity
 import com.verastream.core.database.toModel
 import com.verastream.core.datastore.AppSettings
@@ -58,6 +59,7 @@ class VodRepository @Inject constructor(
     private val http: HttpEngine,
     private val sourceRepository: SourceRepository,
     private val settingsRepository: SettingsRepository,
+    private val feedCache: HomeFeedCache,
     private val dispatchers: AppDispatchers,
 ) {
 
@@ -73,6 +75,14 @@ class VodRepository @Inject constructor(
         }
         val settings = settingsRepository.current()
         val slots = arrayOfNulls<SourceFeed>(sources.size)
+        // 上次拉到的内容先顶上：冷启动也能立刻铺出海报，再等网络结果逐个覆盖
+        val cached = feedCache.read()
+        sources.forEachIndexed { index, entity ->
+            val items = cached[entity.id]
+            if (!items.isNullOrEmpty()) {
+                slots[index] = SourceFeed(source = entity.toModel(), items = items)
+            }
+        }
 
         fun snapshot(): List<SourceFeed> = sources.mapIndexed { index, entity ->
             slots[index] ?: SourceFeed(source = entity.toModel())
@@ -89,18 +99,38 @@ class VodRepository @Inject constructor(
             }
             repeat(sources.size) {
                 val (index, row) = results.receive()
-                slots[index] = row
+                // 刷新失败但上次有内容时继续显示旧内容，不要把整行换成错误框
+                slots[index] = if (row.items.isEmpty() && row.error != null) {
+                    slots[index]?.takeIf { it.items.isNotEmpty() } ?: row
+                } else {
+                    row
+                }
+                persistCache(sources, slots)
                 send(snapshot())
             }
             results.close()
         }
     }
 
+    /** 把当前各行成功拿到的列表写回缓存，供下次冷启动先显示。 */
+    private suspend fun persistCache(sources: List<SourceEntity>, slots: Array<SourceFeed?>) {
+        val rows = buildMap {
+            slots.forEachIndexed { index, feed ->
+                if (feed != null && feed.items.isNotEmpty()) put(sources[index].id, feed.items)
+            }
+        }
+        feedCache.write(rows)
+    }
+
     /** 单独拉取某个源的一行，用于首页某一行失败后的重试，不影响其他源。 */
     suspend fun feedFor(sourceId: Long, limitPerSource: Int = 12): SourceFeed? =
         withContext(dispatchers.io) {
             val entity = sourceDao.getById(sourceId) ?: return@withContext null
-            loadFeedRow(entity.toModel(), settingsRepository.current(), limitPerSource)
+            val row = loadFeedRow(entity.toModel(), settingsRepository.current(), limitPerSource)
+            if (row.items.isNotEmpty()) {
+                feedCache.write(feedCache.read() + (sourceId to row.items))
+            }
+            row
         }
 
     private suspend fun loadFeedRow(
