@@ -61,6 +61,7 @@ class VodRepository @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val feedCache: HomeFeedCache,
     private val browseCache: BrowseCache,
+    private val detailCache: DetailCache,
     private val dispatchers: AppDispatchers,
 ) {
 
@@ -226,6 +227,10 @@ class VodRepository @Inject constructor(
         }
     }
 
+    /** 只读详情缓存，不发请求：进详情页时先用它立刻渲染。 */
+    suspend fun cachedDetail(sourceId: Long, vodId: String): CachedDetail? =
+        detailCache.read(sourceId, vodId)
+
     suspend fun detail(sourceId: Long, vodId: String): AppResult<VodDetail> = withContext(dispatchers.io) {
         val source = sourceDao.getById(sourceId)?.toModel()
             ?: return@withContext AppResult.Failure(DataError.Unknown("源不存在"))
@@ -245,16 +250,17 @@ class VodRepository @Inject constructor(
                     playNote = vod.playNote,
                     origin = originOf(source.apiUrl),
                 )
-                AppResult.Success(
-                    VodDetail(
-                        summary = vod.toSummary(source),
-                        director = vod.director,
-                        actors = vod.actor,
-                        content = cleanDescription(vod.content),
-                        // m3u8 线路兼容性最好，稳定排序到最前（详情页与播放页共用此顺序，索引才一致）
-                        lines = lines.sortedByDescending { it.hasPlayableM3u8 },
-                    ),
+                val detail = VodDetail(
+                    summary = vod.toSummary(source),
+                    director = vod.director,
+                    actors = vod.actor,
+                    content = cleanDescription(vod.content),
+                    // m3u8 线路兼容性最好，稳定排序到最前（详情页与播放页共用此顺序，索引才一致）
+                    lines = lines.sortedByDescending { it.hasPlayableM3u8 },
                 )
+                // 存一份详情，下次进同一部影片先渲染缓存
+                detailCache.write(detail)
+                AppResult.Success(detail)
             }
 
             is AppResult.Failure -> {

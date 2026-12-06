@@ -89,18 +89,49 @@ class DetailViewModel @Inject constructor(
 
     fun load() {
         viewModelScope.launch {
-            _uiState.update { it.copy(loading = true, error = null) }
+            // 第一步：有缓存就先渲染，看过/刚看过的影片进页面不转圈
+            val cached = vodRepository.cachedDetail(sourceId, vodId)
+            if (cached != null) {
+                _uiState.update {
+                    it.copy(
+                        loading = false,
+                        detail = cached.detail,
+                        error = null,
+                        selectedLine = resolveLineIndex(
+                            cached.detail,
+                            it.selectedLine,
+                            it.linePickedByUser,
+                        ),
+                    )
+                }
+                // 缓存还新鲜就直接用，不再请求接口
+                if (System.currentTimeMillis() - cached.updatedAt <= DETAIL_CACHE_TTL_MS) {
+                    return@launch
+                }
+            } else {
+                _uiState.update { it.copy(loading = true, error = null) }
+            }
+
+            // 第二步：后台刷新；已经有内容时静默替换，失败也继续显示旧内容
             when (val result = vodRepository.detail(sourceId, vodId)) {
                 is AppResult.Success -> _uiState.update {
                     it.copy(
                         loading = false,
                         detail = result.value,
-                        selectedLine = resolveLineIndex(result.value, it.selectedLine, it.linePickedByUser),
+                        selectedLine = resolveLineIndex(
+                            result.value,
+                            it.selectedLine,
+                            it.linePickedByUser,
+                        ),
                     )
                 }
 
                 is AppResult.Failure -> _uiState.update {
-                    it.copy(loading = false, error = result.error)
+                    if (it.detail != null) {
+                        it.copy(loading = false)
+                    } else {
+                        it.copy(loading = false, error = result.error)
+                    }
                 }
             }
         }
@@ -253,5 +284,8 @@ class DetailViewModel @Inject constructor(
 
     private companion object {
         val MEDIA_EXTENSIONS = listOf(".m3u8", ".mp4", ".flv", ".mkv", ".ts", ".mpd")
+
+        /** 详情缓存的有效期：这段时间内进同一部影片只读缓存，不再请求接口。 */
+        const val DETAIL_CACHE_TTL_MS = 30 * 60 * 1000L
     }
 }
