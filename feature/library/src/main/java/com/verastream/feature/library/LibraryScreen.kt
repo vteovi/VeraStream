@@ -250,26 +250,28 @@ private fun FavoriteCell(
     )
 }
 
-/** 历史卡片：和收藏一样的版式，副标题给集数与进度，来源压在封面底部。 */
+/** 历史卡片：和收藏一样的版式，封面底部带观看进度条，副标题显示进度时间。 */
 @Composable
 private fun HistoryCell(
     entry: WatchHistoryEntry,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    val progress = listOfNotNull(
-        entry.episodeName?.takeIf { it.isNotBlank() },
-        if (entry.durationMs > 0L) {
-            "${formatPlaybackPosition(entry.positionMs)} / ${formatPlaybackPosition(entry.durationMs)}"
-        } else {
-            null
-        },
-    ).joinToString(" · ").ifBlank { "已观看" }
+    // 位置放在最前面，卡片窄也不会被截断；总时长未知时只显示已看位置
+    val progressText = if (entry.durationMs > 0L) {
+        "${formatPlaybackPosition(entry.positionMs)}/${formatPlaybackPosition(entry.durationMs)}"
+    } else {
+        "已看 ${formatPlaybackPosition(entry.positionMs)}"
+    }
     PosterCard(
         title = entry.vodName,
         posterUrl = entry.vodPic,
-        subtitle = progress,
-        cornerText = entry.sourceName,
+        subtitle = progressText,
+        cornerText = listOfNotNull(
+            entry.episodeName?.takeIf { it.isNotBlank() },
+            entry.sourceName.takeIf { it.isNotBlank() },
+        ).joinToString(" · "),
+        progress = entry.progress,
         modifier = Modifier.fillMaxWidth(),
         onClick = onClick,
         onLongClick = onLongClick,

@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,6 +35,8 @@ fun PosterCard(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     cornerText: String? = null,
+    /** 观看进度（0~1）：传了就压在封面底部显示一条细进度条，历史记录用。 */
+    progress: Float? = null,
     width: Dp? = 112.dp,
     /** 图片宽高比：默认 2:3 竖版；横版传 16:10，瀑布流可传不同值形成错落。 */
     aspectRatio: Float = 2f / 3f,
@@ -74,6 +78,17 @@ fun PosterCard(
                             ),
                         )
                         .padding(horizontal = 6.dp, vertical = 4.dp),
+                )
+            }
+            if (progress != null) {
+                LinearProgressIndicator(
+                    progress = { progress.coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(3.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = Color.White.copy(alpha = 0.2f),
                 )
             }
         }
