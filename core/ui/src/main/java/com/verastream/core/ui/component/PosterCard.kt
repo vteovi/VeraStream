@@ -1,7 +1,8 @@
 package com.verastream.core.ui.component
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
@@ -24,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 
 /** 海报卡片，首页、搜索、收藏、历史共用。[width] 传 null 表示宽度自适应（跟随外层约束）。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PosterCard(
     title: String,
@@ -35,11 +37,13 @@ fun PosterCard(
     /** 图片宽高比：默认 2:3 竖版；横版传 16:10，瀑布流可传不同值形成错落。 */
     aspectRatio: Float = 2f / 3f,
     onClick: () -> Unit,
+    /** 长按回调：目前用于收藏/历史的长按移除，不传则只有点击。 */
+    onLongClick: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier
             .then(if (width != null) Modifier.width(width) else Modifier)
-            .clickable(onClick = onClick),
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
         Box(
             modifier = Modifier
