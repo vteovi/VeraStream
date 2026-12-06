@@ -60,6 +60,7 @@ class VodRepository @Inject constructor(
     private val sourceRepository: SourceRepository,
     private val settingsRepository: SettingsRepository,
     private val feedCache: HomeFeedCache,
+    private val browseCache: BrowseCache,
     private val dispatchers: AppDispatchers,
 ) {
 
@@ -156,6 +157,15 @@ class VodRepository @Inject constructor(
     }
 
     /** 分类树，带 24 小时缓存；网络失败时回退到旧缓存。 */
+    /** 只读本地库里的分类，不发请求：进入分类页时先用它铺标签栏。 */
+    suspend fun cachedCategories(sourceId: Long): List<Category> = withContext(dispatchers.io) {
+        categoryDao.getBySource(sourceId).map { it.toModel() }
+    }
+
+    /** 只读分类页第一页的本地缓存，不发请求。 */
+    suspend fun cachedBrowsePage(sourceId: Long, typeId: String?): CachedBrowsePage? =
+        browseCache.read(sourceId, typeId)
+
     suspend fun categories(sourceId: Long, forceRefresh: Boolean = false): AppResult<List<Category>> =
         withContext(dispatchers.io) {
             val cached = categoryDao.getBySource(sourceId)
@@ -203,7 +213,10 @@ class VodRepository @Inject constructor(
         when (result) {
             is AppResult.Success -> {
                 sourceRepository.recordOutcome(source, true)
-                AppResult.Success(result.value.toVodPage(source))
+                val vodPage = result.value.toVodPage(source)
+                // 第一页顺手存进分类缓存，下次进页面先拿它铺海报
+                if (page == 1) browseCache.write(sourceId, typeId, vodPage.items, vodPage.hasNextPage)
+                AppResult.Success(vodPage)
             }
 
             is AppResult.Failure -> {

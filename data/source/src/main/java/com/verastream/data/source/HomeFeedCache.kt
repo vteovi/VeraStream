@@ -40,7 +40,7 @@ class HomeFeedCache @Inject constructor(
                     val items = buildList {
                         for (itemIndex in 0 until array.length()) {
                             val item = array.optJSONObject(itemIndex) ?: continue
-                            val summary = item.toSummary()
+                            val summary = item.toVodSummary()
                             if (summary.vodId.isNotBlank() && summary.name.isNotBlank()) add(summary)
                         }
                     }
@@ -84,27 +84,3 @@ class HomeFeedCache @Inject constructor(
         const val FILE_NAME = "home_feed.json"
     }
 }
-
-private fun VodSummary.toJson(): JSONObject = JSONObject().apply {
-    put("sourceId", sourceId)
-    put("sourceName", sourceName)
-    put("vodId", vodId)
-    put("name", name)
-    put("pic", pic ?: "")
-    put("remarks", remarks ?: "")
-    put("year", year ?: "")
-    put("area", area ?: "")
-    put("typeName", typeName ?: "")
-}
-
-private fun JSONObject.toSummary(): VodSummary = VodSummary(
-    sourceId = optLong("sourceId"),
-    sourceName = optString("sourceName"),
-    vodId = optString("vodId"),
-    name = optString("name"),
-    pic = optString("pic").takeIf { it.isNotBlank() },
-    remarks = optString("remarks").takeIf { it.isNotBlank() },
-    year = optString("year").takeIf { it.isNotBlank() },
-    area = optString("area").takeIf { it.isNotBlank() },
-    typeName = optString("typeName").takeIf { it.isNotBlank() },
-)
