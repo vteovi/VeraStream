@@ -1,13 +1,10 @@
-﻿package com.verastream.feature.browse
+package com.verastream.feature.browse
 
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,8 +29,9 @@ import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
@@ -60,16 +58,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.isSpecified
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,7 +74,6 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
-import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import com.verastream.core.ui.component.EmptyState
@@ -101,9 +96,8 @@ fun BrowseScreen(
     viewModel: BrowseViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val gridState = rememberLazyGridState()
-    val staggeredState = rememberLazyStaggeredGridState()
     val chipState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     val categories = state.categories
     // 显示模式按源记忆，从设置里读回来
     val layout = PosterLayout.fromName(state.layout)
@@ -112,91 +106,42 @@ fun BrowseScreen(
     val posterSize = PosterSizeSpec.fromName(state.posterSize)
     // 瀑布流用的图片宽高比缓存（按图片地址），避免卡片滚到眼前时才开始变高
     val ratioCache = remember { mutableStateMapOf<String, Float>() }
-    val platformContext = LocalPlatformContext.current
 
-    // 预取本页海报尺寸：瀑布流一开始就按最终高度排版，
-    // 否则往上滑时旧卡片陆续变高，内容被不断推下去，看着就像永远滑不到顶
-    LaunchedEffect(state.items, layout) {
-        if (layout != PosterLayout.Waterfall) return@LaunchedEffect
-        val pending = state.items.mapNotNull { it.pic }
-            .filter { it.isNotBlank() && it !in ratioCache }
-        if (pending.isEmpty()) return@LaunchedEffect
-        val loader = SingletonImageLoader.get(platformContext)
-        // 每批 4 个并发，避免一次发起几十个请求
-        pending.chunked(4).forEach { chunk ->
-            coroutineScope {
-                chunk.forEach { url ->
-                    launch {
-                        val request = ImageRequest.Builder(platformContext)
-                            .data(url)
-                            .size(240)
-                            .build()
-                        val result = runCatching { loader.execute(request) }.getOrNull()
-                        if (result is SuccessResult) {
-                            val width = result.image.width
-                            val height = result.image.height
-                            if (width > 0 && height > 0) {
-                                ratioCache[url] = width.toFloat() / height
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
     // 标签栏最前面固定有"最新"（不带分类参数），后面才是源返回的分类
     val tabs = remember(categories) {
         listOf<Pair<String?, String>>(null to "最新") + categories.map { it.typeId to it.name }
     }
 
-    // 手势回调里要用到最新状态，避免重启 pointerInput 打断正在进行的滑动
-    val latestState by rememberUpdatedState(state)
-    val latestTabs by rememberUpdatedState(tabs)
+    // 每个分类一页：左右滑动直接跟手，滑到一半松手会自然回弹或翻页，
+    // 不再像之前那样"过了阈值就硬切"，切换过程有连续的位移动画。
+    val pagerState = rememberPagerState(pageCount = { tabs.size })
 
-    // 接近底部就续载。只有"用户正在滑动"或"内容还撑不满屏幕（滚不动）"时才触发：
-    // 前者是正常的滚到底翻页，后者解决宽屏上一页正好铺满、列表无法滚动导致永远不加载的问题。
-    // 如果只要接近底部就加载，列表会在用户停在底部时连续追加许多页，回顶就要滑很久。
-    LaunchedEffect(layout) {
-        snapshotFlow {
-            if (layout == PosterLayout.Waterfall) {
-                LoadMoreSignal(
-                    total = staggeredState.layoutInfo.totalItemsCount,
-                    lastVisible = staggeredState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1,
-                    canScroll = staggeredState.canScrollForward,
-                    scrolling = staggeredState.isScrollInProgress,
-                )
-            } else {
-                LoadMoreSignal(
-                    total = gridState.layoutInfo.totalItemsCount,
-                    lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1,
-                    canScroll = gridState.canScrollForward,
-                    scrolling = gridState.isScrollInProgress,
-                )
-            }
-        }.collect { signal ->
-            val nearEnd = signal.total > 0 && signal.lastVisible >= signal.total - 6
-            if (nearEnd && (signal.scrolling || !signal.canScroll)) viewModel.loadMore()
+    // 标签加载完成后对齐到当前选中分类（深链进入或从详情页返回时）
+    LaunchedEffect(tabs) {
+        val index = tabs.indexOfFirst { it.first == state.selectedTypeId }
+        if (index >= 0 && index != pagerState.currentPage) pagerState.scrollToPage(index)
+    }
+
+    // 滑到哪一页就把哪一页记为选中分类；各页内容由页面自己按缓存/网络加载
+    LaunchedEffect(pagerState, tabs) {
+        snapshotFlow { pagerState.currentPage }.collect { page ->
+            tabs.getOrNull(page)?.let { viewModel.selectCategory(it.first) }
         }
     }
 
-    // 切换分类后：选中标签居中（LazyList 在首尾会自然夹在边缘），内容回到顶部。
-    // 从详情页返回时不会触发（token 已消费），列表位置由 rememberSaveable 自动恢复。
-    LaunchedEffect(state.selectedTypeId) {
-        if (!viewModel.consumeScrollReset()) return@LaunchedEffect
+    // 选中标签尽量居中显示，切到后面的分类时标签不会被挤出屏幕
+    LaunchedEffect(state.selectedTypeId, tabs) {
         val index = tabs.indexOfFirst { it.first == state.selectedTypeId }
         if (index < 0) return@LaunchedEffect
-        if (chipState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
-            chipState.animateScrollToItem(index)
-        }
-        val layout = chipState.layoutInfo
-        val info = layout.visibleItemsInfo.firstOrNull { it.index == index }
+        val info = chipState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
         if (info != null) {
-            val viewportCenter = (layout.viewportStartOffset + layout.viewportEndOffset) / 2f
+            val viewportCenter =
+                (chipState.layoutInfo.viewportStartOffset + chipState.layoutInfo.viewportEndOffset) / 2f
             val delta = info.offset + info.size / 2f - viewportCenter
             if (abs(delta) > 1f) chipState.animateScrollBy(delta)
+        } else {
+            chipState.animateScrollToItem(index)
         }
-        gridState.scrollToItem(0)
-        staggeredState.scrollToItem(0)
     }
 
     Scaffold(
@@ -289,159 +234,212 @@ fun BrowseScreen(
                 items(tabs, key = { it.first ?: "latest" }) { tab ->
                     FilterChip(
                         selected = tab.first == state.selectedTypeId,
-                        onClick = { viewModel.selectCategory(tab.first) },
+                        onClick = {
+                            val index = tabs.indexOfFirst { it.first == tab.first }
+                            if (index >= 0) scope.launch { pagerState.animateScrollToPage(index) }
+                        },
                         label = { Text(tab.second) },
                     )
                 }
             }
 
-            Box(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    // 内容区左右滑动切换分类。
-                    // 在 Initial 阶段先判定方向：横向由这里消费（避免被列表竖向滚动抢走导致"滑了没反应"），
-                    // 竖向则不消费，交给列表正常滚动。
-                    .pointerInput(tabs.size) {
-                        if (tabs.size < 2) return@pointerInput
-                        val slop = viewConfiguration.touchSlop * 1.5f
-                        awaitEachGesture {
-                            val down = awaitFirstDown(
-                                requireUnconsumed = false,
-                                pass = PointerEventPass.Initial,
-                            )
-                            var totalX = 0f
-                            var totalY = 0f
-                            var horizontal = false
-                            // 一次手势只切一个分类：滑得再远也不连切
-                            var switched = false
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) break
-                                totalX += change.positionChange().x
-                                totalY += change.positionChange().y
-                                if (!horizontal) {
-                                    // 横向只要不明显弱于竖向就接管：起手抖动、斜着滑都能正常切
-                                    if (abs(totalX) > slop && abs(totalX) >= abs(totalY) * 0.8f) {
-                                        horizontal = true
-                                    } else if (abs(totalY) > slop * 2f && abs(totalY) > abs(totalX)) {
-                                        // 竖向非常明确才让给列表，避免误杀横向手势
-                                        break
-                                    }
-                                }
-                                if (horizontal) {
-                                    change.consume()
-                                    if (!switched && abs(totalX) >= size.width * SWIPE_THRESHOLD_FRACTION) {
-                                        switched = true
-                                        val list = latestTabs
-                                        val current = list.indexOfFirst { it.first == latestState.selectedTypeId }
-                                        val target = if (totalX < 0f) current + 1 else current - 1
-                                        if (current >= 0 && target in list.indices) {
-                                            viewModel.selectCategory(list[target].first)
-                                        }
-                                    }
-                                }
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                key = { page -> tabs.getOrNull(page)?.first ?: "latest" },
+            ) { page ->
+                val tab = tabs.getOrNull(page) ?: return@HorizontalPager
+                CategoryPage(
+                    typeId = tab.first,
+                    pane = state.pane(tab.first),
+                    layout = layout,
+                    posterSize = posterSize,
+                    ratioCache = ratioCache,
+                    // 只有当前页参与续载，相邻页被 Pager 提前组合时不会乱翻页
+                    isActive = pagerState.currentPage == page,
+                    onOpenDetail = onOpenDetail,
+                    onRetry = { viewModel.retry(tab.first) },
+                    onLoadMore = { viewModel.loadMore(tab.first) },
+                    onEnsureLoaded = { viewModel.ensurePaneLoaded(tab.first) },
+                )
+            }
+        }
+    }
+}
+
+/** 单个分类页：独立列表状态，缓存优先，滑到哪页加载哪页。 */
+@Composable
+private fun CategoryPage(
+    typeId: String?,
+    pane: CategoryPaneState,
+    layout: PosterLayout,
+    posterSize: PosterSizeSpec,
+    ratioCache: SnapshotStateMap<String, Float>,
+    isActive: Boolean,
+    onOpenDetail: (Long, String) -> Unit,
+    onRetry: () -> Unit,
+    onLoadMore: () -> Unit,
+    onEnsureLoaded: () -> Unit,
+) {
+    // 页面被组合出来（含滑动过程中的相邻页）就准备数据：先缓存，过期再联网
+    LaunchedEffect(typeId) { onEnsureLoaded() }
+
+    val gridState = rememberLazyGridState()
+    val staggeredState = rememberLazyStaggeredGridState()
+    val platformContext = LocalPlatformContext.current
+
+    // 预取本页海报尺寸：瀑布流一开始就按最终高度排版，
+    // 否则往上滑时旧卡片陆续变高，内容被不断推下去，看着就像永远滑不到顶
+    LaunchedEffect(pane.items, layout) {
+        if (layout != PosterLayout.Waterfall) return@LaunchedEffect
+        val pending = pane.items.mapNotNull { it.pic }
+            .filter { it.isNotBlank() && it !in ratioCache }
+        if (pending.isEmpty()) return@LaunchedEffect
+        val loader = SingletonImageLoader.get(platformContext)
+        // 每批 4 个并发，避免一次发起几十个请求
+        pending.chunked(4).forEach { chunk ->
+            coroutineScope {
+                chunk.forEach { url ->
+                    launch {
+                        val request = ImageRequest.Builder(platformContext)
+                            .data(url)
+                            .size(240)
+                            .build()
+                        val result = runCatching { loader.execute(request) }.getOrNull()
+                        if (result is SuccessResult) {
+                            val width = result.image.width
+                            val height = result.image.height
+                            if (width > 0 && height > 0) {
+                                ratioCache[url] = width.toFloat() / height
                             }
                         }
-                    },
-            ) {
-                when {
-                    state.error != null && state.items.isEmpty() ->
-                        ErrorState(state.error!!, viewModel::retry)
-
-                    state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                     }
+                }
+            }
+        }
+    }
 
-                    state.items.isEmpty() -> EmptyState("该分类下暂时没有内容")
+    // 接近底部就续载。只有"用户正在滑动"或"内容还撑不满屏幕（滚不动）"时才触发：
+    // 前者是正常的滚到底翻页，后者解决宽屏上一页正好铺满、列表无法滚动导致永远不加载的问题。
+    // 如果只要接近底部就加载，列表会在用户停在底部时连续追加许多页，回顶就要滑很久。
+    LaunchedEffect(layout, isActive) {
+        if (!isActive) return@LaunchedEffect
+        snapshotFlow {
+            if (layout == PosterLayout.Waterfall) {
+                LoadMoreSignal(
+                    total = staggeredState.layoutInfo.totalItemsCount,
+                    lastVisible = staggeredState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1,
+                    canScroll = staggeredState.canScrollForward,
+                    scrolling = staggeredState.isScrollInProgress,
+                )
+            } else {
+                LoadMoreSignal(
+                    total = gridState.layoutInfo.totalItemsCount,
+                    lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1,
+                    canScroll = gridState.canScrollForward,
+                    scrolling = gridState.isScrollInProgress,
+                )
+            }
+        }.collect { signal ->
+            val nearEnd = signal.total > 0 && signal.lastVisible >= signal.total - 6
+            if (nearEnd && (signal.scrolling || !signal.canScroll)) onLoadMore()
+        }
+    }
 
-                    else -> BoxWithConstraints(Modifier.fillMaxSize()) {
-                        when (layout) {
-                            PosterLayout.Poster -> {
-                                // 按屏宽决定列数：每列目标宽度由海报尺寸档位决定
-                                val columns = (maxWidth.value / posterSize.posterWidth).toInt().coerceIn(2, 8)
-                                LazyVerticalGrid(
-                                    columns = GridCells.Fixed(columns),
-                                    state = gridState,
-                                    contentPadding = PaddingValues(16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                                ) {
-                                    items(state.items, key = { "${it.sourceId}-${it.vodId}" }) { vod ->
-                                        PosterCard(
-                                            title = vod.name,
-                                            posterUrl = vod.pic,
-                                            subtitle = vod.remarks,
-                                            width = null,
-                                            modifier = Modifier.fillMaxWidth(),
-                                            onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
-                                        )
-                                    }
-                                    gridFooter(state, viewModel::loadMore)
-                                }
+    when {
+        pane.error != null && pane.items.isEmpty() -> ErrorState(pane.error!!, onRetry)
+
+        // 还没有任何数据（缓存和网络都没回来）时显示转圈
+        pane.items.isEmpty() && (pane.loading || pane.updatedAt == 0L) ->
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+            }
+
+        pane.items.isEmpty() -> EmptyState("该分类下暂时没有内容")
+
+        else -> BoxWithConstraints(Modifier.fillMaxSize()) {
+            when (layout) {
+                PosterLayout.Poster -> {
+                    // 按屏宽决定列数：每列目标宽度由海报尺寸档位决定
+                    val columns = (maxWidth.value / posterSize.posterWidth).toInt().coerceIn(2, 8)
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(columns),
+                        state = gridState,
+                        contentPadding = PaddingValues(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        items(pane.items, key = { "${it.sourceId}-${it.vodId}" }) { vod ->
+                            PosterCard(
+                                title = vod.name,
+                                posterUrl = vod.pic,
+                                subtitle = vod.remarks,
+                                width = null,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
+                            )
+                        }
+                        gridFooter(pane, onLoadMore)
+                    }
+                }
+
+                PosterLayout.Landscape -> {
+                    val columns = (maxWidth.value / posterSize.landscapeWidth).toInt().coerceIn(1, 5)
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(columns),
+                        state = gridState,
+                        contentPadding = PaddingValues(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        items(pane.items, key = { "${it.sourceId}-${it.vodId}" }) { vod ->
+                            PosterCard(
+                                title = vod.name,
+                                posterUrl = vod.pic,
+                                subtitle = vod.remarks,
+                                width = null,
+                                modifier = Modifier.fillMaxWidth(),
+                                aspectRatio = 16f / 10f,
+                                onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
+                            )
+                        }
+                        gridFooter(pane, onLoadMore)
+                    }
+                }
+
+                PosterLayout.Waterfall -> {
+                    val columns = (maxWidth.value / posterSize.waterfallWidth).toInt().coerceIn(1, 6)
+                    LazyVerticalStaggeredGrid(
+                        columns = StaggeredGridCells.Fixed(columns),
+                        state = staggeredState,
+                        contentPadding = PaddingValues(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalItemSpacing = 14.dp,
+                    ) {
+                        staggeredItems(
+                            items = pane.items,
+                            key = { "${it.sourceId}-${it.vodId}" },
+                        ) { vod ->
+                            WaterfallPosterCard(
+                                title = vod.name,
+                                posterUrl = vod.pic,
+                                subtitle = vod.remarks,
+                                ratio = ratioCache[vod.pic.orEmpty()],
+                                onRatioResolved = { resolved ->
+                                    val key = vod.pic.orEmpty()
+                                    if (key.isNotEmpty()) ratioCache[key] = resolved
+                                },
+                                onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
+                            )
+                        }
+                        if (pane.loadingMore) {
+                            item(span = StaggeredGridItemSpan.FullLine) {
+                                LoadingMoreIndicator()
                             }
-
-                            PosterLayout.Landscape -> {
-                                val columns = (maxWidth.value / posterSize.landscapeWidth).toInt().coerceIn(1, 5)
-                                LazyVerticalGrid(
-                                    columns = GridCells.Fixed(columns),
-                                    state = gridState,
-                                    contentPadding = PaddingValues(16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                                ) {
-                                    items(state.items, key = { "${it.sourceId}-${it.vodId}" }) { vod ->
-                                        PosterCard(
-                                            title = vod.name,
-                                            posterUrl = vod.pic,
-                                            subtitle = vod.remarks,
-                                            width = null,
-                                            modifier = Modifier.fillMaxWidth(),
-                                            aspectRatio = 16f / 10f,
-                                            onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
-                                        )
-                                    }
-                                    gridFooter(state, viewModel::loadMore)
-                                }
-                            }
-
-                            PosterLayout.Waterfall -> {
-                                val columns = (maxWidth.value / posterSize.waterfallWidth).toInt().coerceIn(1, 6)
-                                LazyVerticalStaggeredGrid(
-                                    columns = StaggeredGridCells.Fixed(columns),
-                                    state = staggeredState,
-                                    contentPadding = PaddingValues(16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    verticalItemSpacing = 14.dp,
-                                ) {
-                                    staggeredItems(
-                                        items = state.items,
-                                        key = { "${it.sourceId}-${it.vodId}" },
-                                    ) { vod ->
-                                        WaterfallPosterCard(
-                                            title = vod.name,
-                                            posterUrl = vod.pic,
-                                            subtitle = vod.remarks,
-                                            ratio = ratioCache[vod.pic.orEmpty()],
-                                            onRatioResolved = { resolved ->
-                                                val key = vod.pic.orEmpty()
-                                                if (key.isNotEmpty()) ratioCache[key] = resolved
-                                            },
-                                            onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
-                                        )
-                                    }
-                                    if (state.loadingMore) {
-                                        item(span = StaggeredGridItemSpan.FullLine) {
-                                            LoadingMoreIndicator()
-                                        }
-                                    }
-                                    if (state.error != null && state.items.isNotEmpty() && !state.loadingMore) {
-                                        item(span = StaggeredGridItemSpan.FullLine) {
-                                            LoadMoreRetry(onLoadMore = viewModel::loadMore)
-                                        }
-                                    }
-                                }
+                        }
+                        if (pane.error != null && pane.items.isNotEmpty() && !pane.loadingMore) {
+                            item(span = StaggeredGridItemSpan.FullLine) {
+                                LoadMoreRetry(onLoadMore = onLoadMore)
                             }
                         }
                     }
@@ -450,9 +448,6 @@ fun BrowseScreen(
         }
     }
 }
-
-/** 左右滑动超过屏幕宽度的这个比例才切换分类，避免误触；0.15 约为一节拇指的自然滑动距离。 */
-private const val SWIPE_THRESHOLD_FRACTION = 0.15f
 
 /** 续载判断用的布局快照。 */
 private data class LoadMoreSignal(
@@ -463,12 +458,12 @@ private data class LoadMoreSignal(
 )
 
 /** 网格底部：加载中 / 加载失败可点重试。 */
-private fun LazyGridScope.gridFooter(state: BrowseUiState, onLoadMore: () -> Unit) {
-    if (state.loadingMore) {
+private fun LazyGridScope.gridFooter(pane: CategoryPaneState, onLoadMore: () -> Unit) {
+    if (pane.loadingMore) {
         item(span = { GridItemSpan(maxLineSpan) }) { LoadingMoreIndicator() }
     }
     // 加载更多失败时给可点击的重试入口，否则滚到底会永远卡住
-    if (state.error != null && state.items.isNotEmpty() && !state.loadingMore) {
+    if (pane.error != null && pane.items.isNotEmpty() && !pane.loadingMore) {
         item(span = { GridItemSpan(maxLineSpan) }) { LoadMoreRetry(onLoadMore) }
     }
 }
