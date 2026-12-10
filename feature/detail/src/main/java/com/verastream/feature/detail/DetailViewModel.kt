@@ -56,7 +56,9 @@ class DetailViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val sourceId: Long = savedStateHandle.get<Long>("sourceId") ?: 0L
-    private val vodId: String = savedStateHandle.get<String>("vodId").orEmpty()
+    private val vodId: String = com.verastream.core.common.decodeRouteArg(
+        savedStateHandle.get<String>("vodId").orEmpty(),
+    )
 
     private val _uiState = MutableStateFlow(DetailUiState())
     val uiState: StateFlow<DetailUiState> = _uiState.asStateFlow()

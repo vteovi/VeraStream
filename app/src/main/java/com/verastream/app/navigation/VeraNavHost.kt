@@ -8,6 +8,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.verastream.core.common.encodeRouteArg
 import com.verastream.feature.browse.BrowseScreen
 import com.verastream.feature.detail.DetailScreen
 import com.verastream.feature.home.HomeScreen
@@ -28,13 +29,13 @@ object Routes {
     const val DETAIL = "detail/{sourceId}/{vodId}"
     const val BROWSE = "browse/{sourceId}?title={title}"
 
-    fun detail(sourceId: Long, vodId: String) = "detail/$sourceId/$vodId"
+    fun detail(sourceId: Long, vodId: String) = "detail/$sourceId/${encodeRouteArg(vodId)}"
 
     /** 搜索页：传入站点 id 表示只搜这一个源，不传则全站聚合搜索。 */
     fun search(sourceId: Long? = null) = "search?sourceId=${sourceId ?: -1L}"
 
     fun browse(sourceId: Long, title: String) =
-        "browse/$sourceId?title=${java.net.URLEncoder.encode(title, "UTF-8")}"
+        "browse/$sourceId?title=${android.net.Uri.encode(title)}"
 }
 
 @Composable
