@@ -3,8 +3,6 @@ package com.verastream.data.source.jar
 import android.content.Context
 import com.github.catvod.Init
 import com.github.catvod.crawler.Spider
-import com.github.catvod.net.OkHttp
-import com.github.catvod.utils.Path
 import com.github.catvod.utils.Util
 import com.verastream.core.common.AppDispatchers
 import com.verastream.core.common.AppResult
@@ -32,6 +30,7 @@ import kotlinx.coroutines.withContext
 @Singleton
 class JarSourceClient @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val downloads: JarDownloadManager,
     private val dispatchers: AppDispatchers,
 ) {
 
@@ -126,22 +125,19 @@ class JarSourceClient @Inject constructor(
     }
 
     private suspend fun loaderFor(source: Source): AppResult<DexClassLoader> {
-        val key = jarKey(source)
+        val file = when (val result = downloads.ensure(source.jarUrl.orEmpty(), source.name)) {
+            is AppResult.Failure -> return AppResult.Failure(result.error)
+            is AppResult.Success -> result.value
+        }
+        // jar 被替换后大小或时间会变，旧 DexClassLoader 不再复用
+        val key = Util.md5(source.jarUrl.orEmpty()) + ":" + file.length() + ":" + file.lastModified()
         loaders[key]?.let { return AppResult.Success(it) }
         val mutex = locks.getOrPut(key) { Mutex() }
         return mutex.withLock {
             loaders[key]?.let { return@withLock AppResult.Success(it) }
-            val file = when (val result = ensureJar(source)) {
-                is AppResult.Failure -> return@withLock AppResult.Failure(result.error)
-                is AppResult.Success -> result.value
-            }
             runCatching {
-                val loader = DexClassLoader(
-                    file.absolutePath,
-                    Path.jar().absolutePath,
-                    null,
-                    context.classLoader,
-                )
+                val dexDir = File(context.cacheDir, "jar-dex").apply { if (!exists()) mkdirs() }
+                val loader = DexClassLoader(file.absolutePath, dexDir.absolutePath, null, context.classLoader)
                 // jar 里的 Init 负责把 Context 交给爬虫内部工具类，失败不影响调用
                 runCatching {
                     loader.loadClass("com.github.catvod.spider.Init")
@@ -151,43 +147,6 @@ class JarSourceClient @Inject constructor(
                 loaders[key] = loader
                 AppResult.Success(loader)
             }.getOrElse { AppResult.Failure(DataError.Unknown("加载 jar 失败：${it.message.orEmpty()}")) }
-        }
-    }
-
-    /** 下载或复用缓存的 jar；jar 地址可能带 `;md5;xxx` 校验段。 */
-    private fun ensureJar(source: Source): AppResult<File> {
-        val raw = source.jarUrl.orEmpty().trim()
-        val url = raw.substringBefore(";md5;").trim()
-        if (url.isBlank()) return AppResult.Failure(DataError.Parse("该源没有配置 jar 地址"))
-        val md5 = raw.substringAfter(";md5;", "").trim()
-        val file = Path.jar(url)
-
-        if (file.exists() && file.length() > 0) {
-            val intact = md5.isBlank() || Util.md5(file).equals(md5, ignoreCase = true)
-            if (intact) return AppResult.Success(file)
-        }
-        if (!url.startsWith("http")) {
-            val local = Path.local(url)
-            return if (local.exists()) {
-                AppResult.Success(local)
-            } else {
-                AppResult.Failure(DataError.Parse("找不到 jar 文件：$url"))
-            }
-        }
-
-        val downloaded = runCatching {
-            OkHttp.newCall(url).execute().use { response ->
-                val body = response.body ?: return@use false
-                if (!response.isSuccessful) return@use false
-                Path.write(file, body.bytes())
-                true
-            }
-        }.getOrDefault(false)
-
-        return when {
-            downloaded && file.length() > 0 -> AppResult.Success(file)
-            file.exists() && file.length() > 0 -> AppResult.Success(file)
-            else -> AppResult.Failure(DataError.Network("下载 jar 失败：$url"))
         }
     }
 

@@ -253,6 +253,7 @@ class SourceRepository @Inject constructor(
             val jarUrl = entry.jarUrl?.trim()?.takeIf { it.isNotEmpty() }
             val existing = if (entry.type == SourceType.JAR) {
                 sourceDao.getByKey(entry.type.name, normalized, jarUrl)
+                    ?: findLegacyJarSource(normalized, jarUrl)
             } else {
                 sourceDao.getByKey(entry.type.name, normalized, null)
             }
@@ -278,10 +279,31 @@ class SourceRepository @Inject constructor(
                     enabled = entry.enabled,
                     sortOrder = existing.sortOrder,
                 )
+                // 爬虫 jar 与 ext 以订阅里的最新配置为准（也顺手修好旧的相对路径）
+                if (entry.type == SourceType.JAR) {
+                    sourceDao.updateJar(existing.id, jarUrl, entry.ext?.takeIf { it.isNotBlank() })
+                }
                 updated++
             }
         }
         ImportSummary(added = added, updated = updated, skipped = skipped)
+    }
+
+    /**
+     * 旧版本把 `./spider.jar` 这类相对地址原样存进了库，导致打开源时报「找不到 jar 文件」。
+     * 重新导入时按「爬虫类名 + jar 文件名」把它们认回同一个源，直接修好地址。
+     */
+    private suspend fun findLegacyJarSource(api: String, jarUrl: String?): SourceEntity? {
+        if (jarUrl.isNullOrBlank()) return null
+        val fileName = jarUrl.substringBefore(";md5;").trim().substringAfterLast('/')
+        return sourceDao.getAll().firstOrNull { entity ->
+            entity.type == SourceType.JAR.name &&
+                entity.apiUrl == api &&
+                entity.jarUrl.orEmpty().let { legacy ->
+                    !legacy.startsWith("http") &&
+                        legacy.substringBefore(";md5;").trim().substringAfterLast('/') == fileName
+                }
+        }
     }
 
     private fun displayNameOf(apiUrl: String): String {

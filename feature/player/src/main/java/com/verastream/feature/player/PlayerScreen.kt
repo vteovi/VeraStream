@@ -415,18 +415,6 @@ fun PlayerScreen(
                             modifier = Modifier.size(48.dp),
                         )
                     }
-                    if (pipSupported) {
-                        IconButton(onClick = onEnterPip) {
-                            Icon(
-                                imageVector = Icons.Filled.PictureInPictureAlt,
-                                contentDescription = "画中画",
-                                tint = Color.White,
-                            )
-                        }
-                    }
-                    IconButton(onClick = onToggleOrientation) {
-                        Icon(Icons.Filled.ScreenRotation, contentDescription = "旋转屏幕", tint = Color.White)
-                    }
                     IconButton(onClick = { showGestureHelp = true }) {
                         Icon(Icons.Outlined.HelpOutline, contentDescription = "手势说明", tint = Color.White)
                     }
@@ -471,6 +459,22 @@ fun PlayerScreen(
                             )
                         }
                         Spacer(Modifier.weight(1f))
+                        IconButton(onClick = onToggleOrientation) {
+                            Icon(
+                                imageVector = Icons.Filled.ScreenRotation,
+                                contentDescription = "旋转屏幕",
+                                tint = Color.White,
+                            )
+                        }
+                        if (pipSupported) {
+                            IconButton(onClick = onEnterPip) {
+                                Icon(
+                                    imageVector = Icons.Filled.PictureInPictureAlt,
+                                    contentDescription = "画中画",
+                                    tint = Color.White,
+                                )
+                            }
+                        }
                         Box {
                             TextButton(onClick = { showSpeedMenu = true }) {
                                 Text("${state.speed}x", color = Color.White)

@@ -3,6 +3,7 @@ package com.verastream.data.source
 import com.verastream.core.common.AppResult
 import com.verastream.core.datastore.SettingsRepository
 import com.verastream.core.model.DataError
+import com.verastream.core.model.SourceType
 import com.verastream.core.model.SubscriptionEntry
 import com.verastream.core.model.SubscriptionParseResult
 import javax.inject.Inject
@@ -42,7 +43,7 @@ class SubscriptionImporter @Inject constructor(
                     skipped += SubscriptionParseResult.SkippedEntry(host, parsed.error.message ?: "解析失败")
 
                 is AppResult.Success -> {
-                    entries += parsed.value.entries
+                    entries += resolveJars(parsed.value.entries, url)
                     skipped += parsed.value.skipped
                     parsed.value.subscriptionUrls
                         .take(MAX_SUB_CONFIGS)
@@ -67,6 +68,32 @@ class SubscriptionImporter @Inject constructor(
 
     private fun hostOf(link: String): String =
         link.substringAfter("://", link).substringBefore('/').removePrefix("www.").ifBlank { link }
+
+    /** TVBox 配置里的爬虫 jar 常写成 `./spider.jar`，要按配置文件自身的地址补全。 */
+    private fun resolveJars(
+        entries: List<SubscriptionEntry>,
+        configUrl: String,
+    ): List<SubscriptionEntry> = entries.map { entry ->
+        if (entry.type != SourceType.JAR) entry else entry.copy(jarUrl = resolveJar(entry.jarUrl, configUrl))
+    }
+
+    private fun resolveJar(jar: String?, configUrl: String): String? {
+        val raw = jar?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val path = raw.substringBefore(";md5;").trim()
+        if (path.startsWith("http://") || path.startsWith("https://") ||
+            path.startsWith("file") || path.startsWith("assets")
+        ) {
+            return raw
+        }
+        val md5 = raw.substringAfter(";md5;", "").trim()
+        val suffix = if (md5.isEmpty()) "" else ";md5;$md5"
+        val resolved = when {
+            path.startsWith("//") -> "https:$path"
+            else -> runCatching { java.net.URI(configUrl).resolve(path).toString() }.getOrNull()
+                ?: configUrl.substringBeforeLast('/') + "/" + path.removePrefix("./")
+        }
+        return resolved + suffix
+    }
 
     private companion object {
         const val MAX_DEPTH = 2

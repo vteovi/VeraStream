@@ -51,6 +51,10 @@ interface SourceDao {
     @Query("UPDATE sources SET sort_order = :sortOrder WHERE id = :id")
     suspend fun setSortOrder(id: Long, sortOrder: Int)
 
+    /** 修正在旧版本里存成相对路径的爬虫 jar 地址。 */
+    @Query("UPDATE sources SET jar_url = :jarUrl, ext = :ext WHERE id = :id")
+    suspend fun updateJar(id: Long, jarUrl: String?, ext: String?)
+
     @Query(
         "UPDATE sources SET health = :health, latency_ms = :latencyMs, " +
             "last_checked_at = :checkedAt, fail_count = :failCount WHERE id = :id",
