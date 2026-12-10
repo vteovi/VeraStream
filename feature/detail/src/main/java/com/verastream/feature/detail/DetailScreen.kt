@@ -172,20 +172,6 @@ fun DetailScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                     }
                 },
-                actions = {
-                    if (state.detail != null) {
-                        IconButton(onClick = viewModel::toggleFavorite) {
-                            Icon(
-                                imageVector = if (state.isFavorite) {
-                                    Icons.Filled.Favorite
-                                } else {
-                                    Icons.Outlined.FavoriteBorder
-                                },
-                                contentDescription = "收藏",
-                            )
-                        }
-                    }
-                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
                 ),
@@ -209,6 +195,7 @@ fun DetailScreen(
                     onSelectLine = viewModel::selectLine,
                     onToggleExternal = viewModel::setUseExternalPlayer,
                     onTogglePlaylist = viewModel::setExternalPlaylist,
+                    onToggleFavorite = viewModel::toggleFavorite,
                     onPlayEpisode = { index ->
                         if (state.useExternalPlayer) {
                             launchExternalPlay(index, fromResume = false)
@@ -237,6 +224,7 @@ private fun DetailContent(
     onSelectLine: (Int) -> Unit,
     onToggleExternal: (Boolean) -> Unit,
     onTogglePlaylist: (Boolean) -> Unit,
+    onToggleFavorite: () -> Unit,
     onPlayEpisode: (Int) -> Unit,
     onPlayMain: () -> Unit,
 ) {
@@ -464,6 +452,27 @@ private fun DetailContent(
                         Text(
                             text = if (state.hasResume) "继续观看" else "开始播放",
                             modifier = Modifier.padding(start = 6.dp),
+                        )
+                    }
+                    // 收藏按钮放在播放按钮右侧，与左侧的外部播放按钮对称
+                    FilledTonalIconButton(
+                        onClick = onToggleFavorite,
+                        colors = if (state.isFavorite) {
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        } else {
+                            IconButtonDefaults.filledTonalIconButtonColors()
+                        },
+                    ) {
+                        Icon(
+                            imageVector = if (state.isFavorite) {
+                                Icons.Filled.Favorite
+                            } else {
+                                Icons.Outlined.FavoriteBorder
+                            },
+                            contentDescription = if (state.isFavorite) "取消收藏" else "收藏",
                         )
                     }
                 }
