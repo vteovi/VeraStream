@@ -14,6 +14,13 @@ android {
         minSdk = 24
     }
 
+    // 与 :data:source 共用同一套版本维度：full 带爬虫运行时，lite 只支持采集站
+    flavorDimensions += "edition"
+    productFlavors {
+        create("full") { dimension = "edition" }
+        create("lite") { dimension = "edition" }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

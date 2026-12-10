@@ -13,6 +13,13 @@ android {
         minSdk = 24
     }
 
+    // full：带 TVBox 爬虫运行时；lite：只支持苹果CMS 采集站，不打包 :thirdparty:catvod
+    flavorDimensions += "edition"
+    productFlavors {
+        create("full") { dimension = "edition" }
+        create("lite") { dimension = "edition" }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -35,7 +42,8 @@ dependencies {
     implementation(project(":core:network"))
     implementation(project(":core:database"))
     implementation(project(":core:datastore"))
-    implementation(project(":thirdparty:catvod"))
+
+    "fullImplementation"(project(":thirdparty:catvod"))
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
