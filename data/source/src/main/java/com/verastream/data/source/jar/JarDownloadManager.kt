@@ -76,7 +76,7 @@ class JarDownloadManager @Inject constructor(
         if (!file.exists() || file.length() <= 0L) return null
         val md5 = md5Of(raw)
         if (md5.isNotEmpty() && !Util.md5(file).equals(md5, ignoreCase = true)) return null
-        return file
+        return file.lockDown()
     }
 
     /**
@@ -154,7 +154,7 @@ class JarDownloadManager @Inject constructor(
                     target.delete()
                     AppResult.Failure(DataError.Parse("爬虫 jar 校验失败，下载内容与配置里的 md5 不一致"))
                 } else {
-                    AppResult.Success(target)
+                    AppResult.Success(target.lockDown())
                 }
             }
         } catch (e: IOException) {
@@ -168,6 +168,17 @@ class JarDownloadManager @Inject constructor(
     }
 
     private fun dir(): File = File(context.filesDir, DIR_NAME).apply { if (!exists()) mkdirs() }
+
+    /**
+     * Android 14 起 DexClassLoader 拒绝加载可写的 dex（报 “Writable dex file is not allowed”），
+     * jar 必须设成只读；重新下载时会先删除旧文件再改名，不受影响。
+     */
+    private fun File.lockDown(): File {
+        runCatching {
+            if (!setReadOnly()) setWritable(false, false)
+        }
+        return this
+    }
 
     private companion object {
         const val DIR_NAME = "jar"
