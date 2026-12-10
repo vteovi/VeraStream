@@ -33,24 +33,75 @@ class SubscriptionParser @Inject constructor() {
     }
 
     fun parse(raw: String): AppResult<SubscriptionParseResult> {
-        val trimmed = raw.trim()
+        val trimmed = raw.trim().removePrefix("\uFEFF").trim()
         if (trimmed.isEmpty()) return AppResult.Failure(DataError.Empty("订阅内容为空"))
 
         // TVBox 加密配置先解出明文 JSON
         val content = TvBoxCrypto.decode(trimmed) ?: trimmed
-        val root = runCatching { json.parseToJsonElement(content) }.getOrNull()
+        val root = parseJson(content)
             ?: return AppResult.Failure(DataError.Parse("订阅内容不是合法 JSON"))
 
         return when (root) {
             is JsonArray -> AppResult.Success(fromArray(root))
-            is JsonObject -> when {
-                root["sources"] is JsonArray -> AppResult.Success(fromOwnFormat(root))
-                root["sites"] is JsonArray || root["urls"] is JsonArray -> AppResult.Success(fromTvBox(root))
-                root["api"] != null -> AppResult.Success(fromArray(JsonArray(listOf(root))))
-                else -> AppResult.Failure(DataError.Parse("无法识别的订阅格式"))
+            is JsonObject -> {
+                // sites 可能是数组，也可能是 {"data":[...]} 这类包装；键名还可能是 tbl_site / site
+                val sites = extractSites(root)
+                when {
+                    root["sources"] is JsonArray -> AppResult.Success(fromOwnFormat(root))
+                    sites != null || root["urls"] is JsonArray ->
+                        AppResult.Success(fromTvBox(root, sites.orEmpty()))
+                    root["api"] != null -> AppResult.Success(fromArray(JsonArray(listOf(root))))
+                    else -> AppResult.Failure(DataError.Parse("无法识别的订阅格式"))
+                }
             }
             else -> AppResult.Failure(DataError.Parse("无法识别的订阅格式"))
         }
+    }
+
+    /**
+     * 解析 JSON：先按原样解析，失败再尝试截取内嵌的 JSON。
+     * 后者能兼容 JSONP（`callback({...})`）、`var config = {...};`
+     * 以及正文前后夹了说明文字的配置文件。
+     */
+    private fun parseJson(text: String): JsonElement? {
+        runCatching { json.parseToJsonElement(text) }.getOrNull()?.let { return it }
+        listOf('{' to '}', '[' to ']').forEach { (open, close) ->
+            val start = text.indexOf(open)
+            val end = text.lastIndexOf(close)
+            if (start >= 0 && end > start) {
+                runCatching { json.parseToJsonElement(text.substring(start, end + 1)) }
+                    .getOrNull()?.let { return it }
+            }
+        }
+        return null
+    }
+
+    /**
+     * 找出配置里的站点数组。兼容：
+     * - `sites` / `tbl_site` / `site`（键名大小写不敏感）；
+     * - 值可能是数组，也可能是 `{"default":1,"data":[...]}` 这类包装；
+     * - 都对不上时，兜底扫顶层数组，要求元素都带 `api` 字段。
+     */
+    private fun extractSites(root: JsonObject): List<JsonObject>? {
+        for (want in SITE_KEYS) {
+            val entry = root.entries.firstOrNull { it.key.equals(want, ignoreCase = true) }
+                ?: continue
+            return siteList(entry.value)
+        }
+        root.values.forEach { value ->
+            val list = (value as? JsonArray)?.mapNotNull { it as? JsonObject } ?: return@forEach
+            if (list.isNotEmpty() && list.all { it["api"] != null }) return list
+        }
+        return null
+    }
+
+    private fun siteList(value: JsonElement): List<JsonObject> = when (value) {
+        is JsonArray -> value.mapNotNull { it as? JsonObject }
+        is JsonObject -> SUB_KEYS.firstNotNullOfOrNull { key ->
+            (value[key] as? JsonArray)?.mapNotNull { it as? JsonObject }?.takeIf { it.isNotEmpty() }
+        }.orEmpty()
+
+        else -> emptyList()
     }
 
     private fun fromOwnFormat(root: JsonObject): SubscriptionParseResult {
@@ -96,13 +147,12 @@ class SubscriptionParser @Inject constructor() {
         return dedupe(SubscriptionParseResult(entries, skipped))
     }
 
-    private fun fromTvBox(root: JsonObject): SubscriptionParseResult {
+    private fun fromTvBox(root: JsonObject, sites: List<JsonObject>): SubscriptionParseResult {
         val entries = mutableListOf<SubscriptionEntry>()
         val skipped = mutableListOf<SubscriptionParseResult.SkippedEntry>()
         // 很多配置把爬虫包放在根节点的 `spider`，站点里就不再写 jar
         val rootJar = root.str("spider").orEmpty()
-        (root["sites"] as? JsonArray)?.forEach { element ->
-            val obj = element as? JsonObject ?: return@forEach
+        sites.forEach { obj ->
             val name = obj.str("name") ?: obj.str("key") ?: "未命名"
             val type = obj.int("type") ?: 0
             val api = obj.str("api").orEmpty()
@@ -267,6 +317,8 @@ class SubscriptionParser @Inject constructor() {
     }
 
     private companion object {
+        val SITE_KEYS = listOf("sites", "tbl_site", "site")
+        val SUB_KEYS = listOf("data", "list", "sites", "site")
         val EXT_KEYS = listOf("url", "api", "extend", "siteUrl", "site", "baseUrl", "base_url")
         val URL_KEYS = listOf("urls", "subs", "subscriptions")
         val ASSET_PATTERN = Regex("""\.(?:json|txt|js|mjs|ya?ml)(?:[?#]|$)""")

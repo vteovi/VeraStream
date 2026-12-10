@@ -166,6 +166,45 @@ class SubscriptionParserTest {
         assertTrue((result as AppResult.Failure).error is DataError.Parse)
     }
 
+    @Test
+    fun `解析 zyfun 的 tbl_site 格式`() {
+        val raw = """
+            {"tbl_site":[{"key":"k1","name":"站点A","api":"https://a.example.com/api.php/provide/vod/","type":1}]}
+        """.trimIndent()
+
+        val entries = (parser.parse(raw) as AppResult.Success).value.entries
+        assertEquals(1, entries.size)
+        assertEquals("站点A", entries[0].name)
+    }
+
+    @Test
+    fun `sites 包在 data 对象里也能解析`() {
+        val raw = """
+            {"sites":{"default":1,"data":[{"key":"k1","name":"站点A","api":"https://a.example.com/api.php/provide/vod/","type":1}]}}
+        """.trimIndent()
+
+        val entries = (parser.parse(raw) as AppResult.Success).value.entries
+        assertEquals(1, entries.size)
+    }
+
+    @Test
+    fun `JSONP 包裹的配置也能解析`() {
+        val raw = """
+            callback({"sites":[{"name":"站点A","type":1,"api":"https://a.example.com/api.php/provide/vod/"}]});
+        """.trimIndent()
+
+        val entries = (parser.parse(raw) as AppResult.Success).value.entries
+        assertEquals(1, entries.size)
+    }
+
+    @Test
+    fun `带 BOM 的配置文件也能解析`() {
+        val raw = "\uFEFF" + """{"sites":[{"name":"站点A","type":1,"api":"https://a.example.com/api.php/provide/vod/"}]}"""
+
+        val entries = (parser.parse(raw) as AppResult.Success).value.entries
+        assertEquals(1, entries.size)
+    }
+
     /** 按 TVBox 规则加密：`$#key#$` + AES-128-CBC 密文 + 13 字节 IV，输出十六进制。 */
     private fun encryptTvBox(plain: String): String {
         val key = "123456"

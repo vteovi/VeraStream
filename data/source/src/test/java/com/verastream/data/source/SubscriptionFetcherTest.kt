@@ -90,6 +90,36 @@ class SubscriptionFetcherTest {
         assertTrue((result as AppResult.Failure).error is DataError.Parse)
     }
 
+    @Test
+    fun `中文域名转 punycode 后再请求`() = runTest {
+        val fetcher = SubscriptionFetcher(
+            FakeHttp(mapOf("http://www.xn--sss604efuw.cc/" to CONFIG)),
+        )
+
+        val result = fetcher.fetch("http://www.饭太硬.cc/", settings)
+
+        assertTrue(result is AppResult.Success)
+        assertEquals(CONFIG, (result as AppResult.Success).value)
+    }
+
+    @Test
+    fun `导航页复制按钮里的接口地址也能识别`() = runTest {
+        val html = """<div class="inner copy-btn" data-clipboard-text="http://tv.example.com/tvbox"></div>"""
+        val fetcher = SubscriptionFetcher(
+            FakeHttp(
+                mapOf(
+                    "https://nav.example.com/" to html,
+                    "http://tv.example.com/tvbox" to CONFIG,
+                ),
+            ),
+        )
+
+        val result = fetcher.fetch("https://nav.example.com/", settings)
+
+        assertTrue(result is AppResult.Success)
+        assertEquals(CONFIG, (result as AppResult.Success).value)
+    }
+
     private class FakeHttp(private val pages: Map<String, String>) : HttpEngine {
         override suspend fun getText(
             url: String,

@@ -30,24 +30,25 @@ class SubscriptionImporter @Inject constructor(
         suspend fun walk(url: String, depth: Int) {
             if (depth > MAX_DEPTH || !visited.add(url)) return
             val host = hostOf(url)
-            val raw = when (val fetched = fetcher.fetch(url, settings)) {
+            val fetched = when (val result = fetcher.fetchResolved(url, settings)) {
                 is AppResult.Failure -> {
-                    skipped += SubscriptionParseResult.SkippedEntry(host, fetched.error.message ?: "获取失败")
+                    skipped += SubscriptionParseResult.SkippedEntry(host, result.error.message ?: "获取失败")
                     return
                 }
 
-                is AppResult.Success -> fetched.value
+                is AppResult.Success -> result.value
             }
-            when (val parsed = parser.parse(raw)) {
+            when (val parsed = parser.parse(fetched.body)) {
                 is AppResult.Failure ->
                     skipped += SubscriptionParseResult.SkippedEntry(host, parsed.error.message ?: "解析失败")
 
                 is AppResult.Success -> {
-                    entries += resolveLocations(parsed.value.entries, url)
+                    // 导航页里的配置是从别的地址拉到的，相对路径要按那个地址补全
+                    entries += resolveLocations(parsed.value.entries, fetched.configUrl)
                     skipped += parsed.value.skipped
                     parsed.value.subscriptionUrls
                         .take(MAX_SUB_CONFIGS)
-                        .forEach { walk(it, depth + 1) }
+                        .forEach { walk(resolveUrl(it, fetched.configUrl), depth + 1) }
                 }
             }
         }
