@@ -74,9 +74,9 @@ internal object TvBoxJson {
             actor = str("vod_actor", "actor"),
             director = str("vod_director", "director"),
             content = str("vod_content", "content", "desc"),
-            playFrom = str("vod_play_from", "play_from"),
-            playUrl = str("vod_play_url", "play_url"),
-            playNote = str("vod_play_note", "play_note"),
+            playFrom = text("vod_play_from", "play_from"),
+            playUrl = text("vod_play_url", "play_url"),
+            playNote = text("vod_play_note", "play_note"),
         )
     }
 
@@ -95,6 +95,30 @@ internal object TvBoxJson {
                 )
             }
         }
+    }
+
+    /**
+     * 播放信息允许写成数组：少数爬虫给 `["第1集$url", "第2集$url"]`，也有嵌套成
+     * `[[集…], [集…]]` 的，这里统一拼回 TVBox 的 `$$$` / `#` 格式，避免整条线路丢掉。
+     */
+    private fun JSONObject.text(vararg keys: String): String? {
+        keys.forEach { key ->
+            if (!has(key) || isNull(key)) return@forEach
+            when (val value = opt(key)) {
+                is JSONArray -> {
+                    val joined = (0 until value.length()).joinToString("$$$") { index ->
+                        when (val item = value.opt(index)) {
+                            is JSONArray -> (0 until item.length()).joinToString("#") { item.optString(it) }
+                            else -> item?.toString().orEmpty()
+                        }
+                    }.trim()
+                    if (joined.isNotEmpty()) return joined
+                }
+
+                else -> str(key)?.let { return it }
+            }
+        }
+        return null
     }
 
     private fun JSONObject.str(vararg keys: String): String? {

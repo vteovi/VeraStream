@@ -27,20 +27,15 @@ internal object MacCmsPlayUrlParser {
         val fromSegments = playFrom.orEmpty()
             .split(LINE_SEPARATOR)
             .map { it.trim() }
-            .filter { it.isNotEmpty() }
         val noteSegments = playNote.orEmpty()
             .split(LINE_SEPARATOR)
             .map { it.trim() }
 
-        // 线路数与地址数不一致时以较少的一方为准，丢弃多余项
-        val count = minOf(
-            urlSegments.size,
-            if (fromSegments.isEmpty()) urlSegments.size else fromSegments.size,
-        )
-
-        return (0 until count).mapNotNull { index ->
-            val episodes = parseEpisodes(urlSegments[index], origin)
-            if (episodes.isEmpty()) return@mapNotNull null
+        // 线路名只用来起名，不参与裁剪：有的爬虫只给一个名字却给了好几条地址，
+        // 按 TVBox 的做法全部保留，名字对不上时退回「线路N」
+        return urlSegments.mapIndexedNotNull { index, segment ->
+            val episodes = parseEpisodes(segment, origin)
+            if (episodes.isEmpty()) return@mapIndexedNotNull null
             val name = fromSegments.getOrNull(index)?.takeIf { it.isNotBlank() } ?: "线路${index + 1}"
             com.verastream.core.model.PlayLine(
                 name = name,
