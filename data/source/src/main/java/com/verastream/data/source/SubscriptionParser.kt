@@ -158,12 +158,19 @@ class SubscriptionParser @Inject constructor() {
             val api = obj.str("api").orEmpty()
             val jar = obj.str("jar").orEmpty().ifBlank { rootJar }
 
-            // TVBox 的 Java 爬虫源：api 是 `csp_Xxx` 类名，jar 是爬虫包，ext 是站点参数
+            // TVBox 的 Java 爬虫源：api 是 `csp_Xxx` 类名，jar 是爬虫包，ext 是站点参数。
+            // 其中 csp_MacCmsApi / csp_AppYsV2 这类爬虫的 ext 本身就是该站的采集接口，
+            // 能直接当采集站用就更省事（不用下载 jar，Lite 版也能用），优先按采集站导入。
             if (api.startsWith("csp_")) {
-                if (jar.isBlank()) {
-                    skipped += SubscriptionParseResult.SkippedEntry(name, "爬虫源没有配置 jar 地址")
-                } else {
-                    entries += SubscriptionEntry(
+                val extCollection = obj["ext"]?.let(::extApi)?.takeIf(::looksLikeMacCms)
+                when {
+                    extCollection != null ->
+                        entries += SubscriptionEntry(name = name, api = extCollection, enabled = true)
+
+                    jar.isBlank() ->
+                        skipped += SubscriptionParseResult.SkippedEntry(name, "爬虫源没有配置 jar 地址")
+
+                    else -> entries += SubscriptionEntry(
                         name = name,
                         api = api,
                         enabled = true,
@@ -196,20 +203,24 @@ class SubscriptionParser @Inject constructor() {
                         if (type != 1) "spider/插件源，没有可直接使用的采集接口" else "该源没有可用接口地址",
                     )
 
-                !looksLikeMacCms(resolved) ->
-                    skipped += SubscriptionParseResult.SkippedEntry(name, "不是苹果CMS 接口")
-
                 else -> entries += SubscriptionEntry(name = name, api = resolved, enabled = true)
             }
         }
         return dedupe(SubscriptionParseResult(entries, skipped, collectSubscriptionUrls(root)))
     }
 
-    /** 取一条 site 能直接用的采集接口：优先 `api`，其次 `url`，最后从 `ext` 里挖。 */
+    /**
+     * 取一条 site 能直接用的采集接口：优先 `api`，其次 `url`，最后从 `ext` 里挖。
+     *
+     * `api` / `url` 只要是能请求的 http 地址就直接收：采集站接口形态五花八门
+     * （`api.php/provide/vod`、`/api/maccms`、`/vodjson`、带查询串的都有），
+     * 不能只认苹果CMS 的标准路径，否则会把一批正常采集站当成爬虫源丢掉。
+     * `ext` 的兜底则要严格：爬虫源的 ext 里常是脚本、配置或多域名列表。
+     */
     private fun resolveApi(obj: JsonObject): String? {
         obj.str("api")?.takeIf(::isUsableApi)?.let { return it }
         obj.str("url")?.takeIf(::isUsableApi)?.let { return it }
-        obj["ext"]?.let { ext -> extApi(ext)?.let { return it } }
+        obj["ext"]?.let { ext -> extApi(ext)?.takeIf(::looksLikeMacCms)?.let { return it } }
         return null
     }
 

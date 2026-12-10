@@ -49,7 +49,7 @@ class SubscriptionParserTest {
                 { "key": "csp_A", "name": "XPath源", "type": 3, "api": "csp_A" },
                 { "key": "spider_B", "name": "Spider源", "type": 0, "api": "csp_B" },
                 { "key": "api_cms", "name": "CMS源", "type": 1, "api": "https://c.example.com/api.php/provide/vod/" },
-                { "key": "api_douban", "name": "豆瓣", "type": 1, "api": "https://douban.example.com/api" }
+                { "key": "api_douban", "name": "豆瓣", "type": 3, "api": "./js/豆瓣.js" }
               ]
             }
         """.trimIndent()
@@ -58,6 +58,43 @@ class SubscriptionParserTest {
         assertEquals(1, result.entries.size)
         assertEquals("CMS源", result.entries[0].name)
         assertEquals(3, result.skipped.size)
+    }
+
+    @Test
+    fun `csp 爬虫源的 ext 是采集接口时按采集站导入`() {
+        val raw = """
+            {
+              "sites": [
+                { "name": "西瓜影院", "type": 3, "api": "csp_MacCmsApi",
+                  "ext": "https://caiji.xgzyapi.com/api.php/provide/vod/" },
+                { "name": "规则源", "type": 3, "api": "csp_WebRule",
+                  "ext": "http://box.iqinu.com/json/rule/kxyy.json" }
+              ]
+            }
+        """.trimIndent()
+
+        val result = (parser.parse(raw) as AppResult.Success).value
+        // 西瓜影院的 ext 就是采集接口，直接建成采集站；规则源没有 jar，仍然跳过
+        assertEquals(1, result.entries.size)
+        assertEquals("西瓜影院", result.entries[0].name)
+        assertEquals(SourceType.CMS, result.entries[0].type)
+        assertEquals(1, result.skipped.size)
+    }
+
+    @Test
+    fun `采集站接口不是苹果CMS 标准路径也能导入`() {
+        val raw = """
+            {
+              "sites": [
+                { "name": "星光4K", "type": 1, "api": "https://xkykmovie.com/api/maccms" },
+                { "name": "自建接口", "type": 1, "api": "https://vod.example.com/vodjson" }
+              ]
+            }
+        """.trimIndent()
+
+        val result = (parser.parse(raw) as AppResult.Success).value
+        assertEquals(2, result.entries.size)
+        assertEquals(0, result.skipped.size)
     }
 
     @Test
