@@ -94,7 +94,7 @@ import kotlinx.coroutines.launch
 /**
  * 单源首页：设置里切到「单源首页」时整页换成这个页面。
  *
- * 结构与分类页一致——顶部是源切换下拉，下面是「推荐 + 各分类」标签，
+ * 结构与分类页一致——顶部是源切换下拉，下面是「最新 + 各分类」标签，
  * 标签页之间左右滑动，右上角还有和分类页一样的显示模式切换（竖向/横向/瀑布流，长按选尺寸）。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -233,9 +233,9 @@ private fun SingleSourceContent(
     onOpenDetail: (Long, String, String) -> Unit,
     onSearchVod: (String) -> Unit,
 ) {
-    // 第一个标签固定是推荐，后面是该源的分类
+    // 第一个标签固定是最新，后面是该源的分类
     val tabs = remember(state.categories) {
-        listOf<Pair<String?, String>>(null to "推荐") + state.categories.map { it.typeId to it.name }
+        listOf<Pair<String?, String>>(null to "最新") + state.categories.map { it.typeId to it.name }
     }
     val pagerState = rememberPagerState(pageCount = { tabs.size })
     val chipState = rememberLazyListState()
@@ -258,7 +258,7 @@ private fun SingleSourceContent(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(tabs, key = { it.first ?: "recommend" }) { tab ->
+            items(tabs, key = { it.first ?: "latest" }) { tab ->
                 val index = tabs.indexOfFirst { it.first == tab.first }
                 FilterChip(
                     selected = pagerState.currentPage == index,
@@ -273,78 +273,29 @@ private fun SingleSourceContent(
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            key = { page -> tabs.getOrNull(page)?.first ?: "recommend" },
+            key = { page -> tabs.getOrNull(page)?.first ?: "latest" },
         ) { page ->
             val tab = tabs.getOrNull(page) ?: return@HorizontalPager
-            if (page == 0) {
-                RecommendPage(
-                    pane = state.recommend,
-                    layout = layout,
-                    posterSize = posterSize,
-                    ratioCache = ratioCache,
-                    onOpenDetail = onOpenDetail, onSearchVod = onSearchVod,
-                    onRetry = viewModel::retryRecommend,
-                )
-            } else {
-                HomeCategoryPage(
-                    typeId = tab.first,
-                    pane = state.pane(tab.first),
-                    layout = layout,
-                    posterSize = posterSize,
-                    ratioCache = ratioCache,
-                    // 只有当前页参与续载
-                    isActive = pagerState.currentPage == page,
-                    onOpenDetail = onOpenDetail, onSearchVod = onSearchVod,
-                    onRetry = { viewModel.retryPane(tab.first) },
-                    onLoadMore = { viewModel.loadMore(tab.first) },
-                    onEnsureLoaded = { viewModel.ensurePaneLoaded(tab.first) },
-                )
-            }
+            HomeCategoryPage(
+                typeId = tab.first,
+                pane = state.pane(tab.first),
+                layout = layout,
+                posterSize = posterSize,
+                ratioCache = ratioCache,
+                // 只有当前页参与续载
+                isActive = pagerState.currentPage == page,
+                // 第一栏是该源最新影片，空态文案与分类页区分开
+                emptyText = if (page == 0) "这个源暂时没有内容" else "该分类下暂时没有内容",
+                onOpenDetail = onOpenDetail, onSearchVod = onSearchVod,
+                onRetry = { viewModel.retryPane(tab.first) },
+                onLoadMore = { viewModel.loadMore(tab.first) },
+                onEnsureLoaded = { viewModel.ensurePaneLoaded(tab.first) },
+            )
         }
     }
 }
 
-/** 推荐页：该源最新一批影片，按当前显示模式铺满一屏。 */
-@Composable
-private fun RecommendPage(
-    pane: SinglePaneState,
-    layout: PosterLayout,
-    posterSize: PosterSizeSpec,
-    ratioCache: SnapshotStateMap<String, Float>,
-    onOpenDetail: (Long, String, String) -> Unit,
-    onSearchVod: (String) -> Unit,
-    onRetry: () -> Unit,
-) {
-    val gridState = rememberLazyGridState()
-    val staggeredState = rememberLazyStaggeredGridState()
-    when {
-        pane.error != null && pane.items.isEmpty() ->
-            ErrorState(pane.error, onRetry, Modifier.fillMaxSize())
-
-        pane.items.isEmpty() && (pane.loading || pane.updatedAt == 0L) ->
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-            }
-
-        pane.items.isEmpty() -> EmptyState("这个源暂时没有内容")
-
-        else -> VodGrid(
-            items = pane.items,
-            pane = pane,
-            layout = layout,
-            posterSize = posterSize,
-            ratioCache = ratioCache,
-            gridState = gridState,
-            staggeredState = staggeredState,
-            // 推荐页不翻页，没有加载更多
-            showFooter = false,
-            onLoadMore = {},
-            onOpenDetail = onOpenDetail, onSearchVod = onSearchVod,
-        )
-    }
-}
-
-/** 单源首页里的分类页：缓存优先 + 触底续载，和分类页逻辑一致。 */
+/** 单源首页里的标签页（含第一栏「最新」）：缓存优先 + 触底续载，一屏没铺满也自动接着加载。 */
 @Composable
 private fun HomeCategoryPage(
     typeId: String?,
@@ -353,6 +304,7 @@ private fun HomeCategoryPage(
     posterSize: PosterSizeSpec,
     ratioCache: SnapshotStateMap<String, Float>,
     isActive: Boolean,
+    emptyText: String,
     onOpenDetail: (Long, String, String) -> Unit,
     onSearchVod: (String) -> Unit,
     onRetry: () -> Unit,
@@ -363,17 +315,32 @@ private fun HomeCategoryPage(
     val gridState = rememberLazyGridState()
     val staggeredState = rememberLazyStaggeredGridState()
 
-    LaunchedEffect(isActive) {
+    LaunchedEffect(isActive, layout) {
         if (!isActive) return@LaunchedEffect
         snapshotFlow {
+            // 瀑布流用的是另一套滚动状态，两种模式都要能触发续载
+            val waterfall = layout == PosterLayout.Waterfall
             GridLoadSignal(
-                total = gridState.layoutInfo.totalItemsCount,
-                lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1,
-                canScroll = gridState.canScrollForward,
-                scrolling = gridState.isScrollInProgress,
+                total = if (waterfall) {
+                    staggeredState.layoutInfo.totalItemsCount
+                } else {
+                    gridState.layoutInfo.totalItemsCount
+                },
+                lastVisible = if (waterfall) {
+                    staggeredState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                } else {
+                    gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                },
+                canScroll = if (waterfall) staggeredState.canScrollForward else gridState.canScrollForward,
+                scrolling = if (waterfall) {
+                    staggeredState.isScrollInProgress
+                } else {
+                    gridState.isScrollInProgress
+                },
             )
         }.collect { signal ->
             val nearEnd = signal.total > 0 && signal.lastVisible >= signal.total - 6
+            // 滚到接近底部就续载；整页铺不满一屏（不能滚动）时也接着加载下一页
             if (nearEnd && (signal.scrolling || !signal.canScroll)) onLoadMore()
         }
     }
@@ -387,7 +354,7 @@ private fun HomeCategoryPage(
                 CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             }
 
-        pane.items.isEmpty() -> EmptyState("该分类下暂时没有内容")
+        pane.items.isEmpty() -> EmptyState(emptyText)
 
         else -> VodGrid(
             items = pane.items,

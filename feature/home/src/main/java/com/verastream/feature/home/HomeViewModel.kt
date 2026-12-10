@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** 单源首页里单个标签的内容状态（推荐页也用这个结构）。 */
+/** 单源首页里单个标签的内容状态（"最新"页也用这个结构）。 */
 data class SinglePaneState(
     val items: List<VodSummary> = emptyList(),
     val page: Int = 1,
@@ -46,12 +46,10 @@ data class HomeUiState(
     val singleMode: Boolean = false,
     /** 单源首页当前显示的源 id。 */
     val singleSourceId: Long = 0L,
-    /** 单源首页的分类标签（"推荐"固定在最前面，不在这个列表里）。 */
+    /** 单源首页的分类标签（"最新"固定在最前面，不在这个列表里）。 */
     val categories: List<Category> = emptyList(),
-    /** 单源首页各分类的翻页内容，key 是 typeId，空串表示"最新"。 */
+    /** 单源首页各标签的翻页内容，key 是 typeId，空串表示"最新"。 */
     val panes: Map<String, SinglePaneState> = emptyMap(),
-    /** 单源首页的推荐页：该源最新影片。 */
-    val recommend: SinglePaneState = SinglePaneState(),
     /** 海报展示方式（Poster / Landscape / Waterfall），与分类页共用该源的设置。 */
     val layout: String = "Poster",
     /** 海报尺寸档位：站点设置过就用站点的，否则用默认尺寸。 */
@@ -168,19 +166,12 @@ class HomeViewModel @Inject constructor(
     /** 用户在首页标题处切换单源模式下的源。 */
     fun selectSingleSource(sourceId: Long) {
         val state = _uiState.value
-        if (state.singleSourceId == sourceId && (state.recommend.updatedAt > 0L || state.recommend.loading)) {
+        val latest = state.pane(null)
+        if (state.singleSourceId == sourceId && (latest.updatedAt > 0L || latest.loading)) {
             return
         }
         viewModelScope.launch { settingsRepository.setSingleHomeSourceId(sourceId) }
         loadSingle(sourceId)
-    }
-
-    /** 推荐页加载失败后重试。 */
-    fun retryRecommend() {
-        val sourceId = _uiState.value.singleSourceId
-        if (sourceId <= 0L) return
-        _uiState.update { it.copy(recommend = it.recommend.copy(loading = true, error = null)) }
-        viewModelScope.launch { loadRecommend(sourceId) }
     }
 
     /** 切换当前源的海报展示方式（与分类页共用同一份设置）。 */
@@ -200,7 +191,7 @@ class HomeViewModel @Inject constructor(
     }
 
     /**
-     * 单源首页的分类标签被组合出来时调用：缓存优先，没有缓存或已过期才请求网络。
+     * 单源首页的标签被组合出来时调用（含第一个"最新"标签）：缓存优先，没有缓存或已过期才请求网络。
      * 与分类页一致，Pager 提前组合相邻页时顺带把相邻分类准备好。
      */
     fun ensurePaneLoaded(typeId: String?) {
@@ -218,7 +209,7 @@ class HomeViewModel @Inject constructor(
         paneJobs[key] = viewModelScope.launch { loadFirstPane(sourceId, typeId, key) }
     }
 
-    /** 加载某个分类的下一页。 */
+    /** 加载某个标签的下一页（"最新"标签同样走这里）。 */
     fun loadMore(typeId: String?) {
         val sourceId = _uiState.value.singleSourceId
         val key = typeId.orEmpty()
@@ -230,7 +221,7 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    /** 某个分类加载失败后的重试。 */
+    /** 某个标签加载失败后的重试。 */
     fun retryPane(typeId: String?) {
         val sourceId = _uiState.value.singleSourceId
         val key = typeId.orEmpty()
@@ -250,10 +241,9 @@ class HomeViewModel @Inject constructor(
             return
         }
         val target = enabled.firstOrNull { it.id == state.singleSourceId } ?: enabled.first()
+        val latest = state.pane(null)
         // 正在显示的就是这个源且已经加载（或正在加载），不重复请求
-        if (target.id == state.singleSourceId &&
-            (state.recommend.updatedAt > 0L || state.recommend.loading)
-        ) {
+        if (target.id == state.singleSourceId && (latest.updatedAt > 0L || latest.loading)) {
             return
         }
         loadSingle(target.id)
@@ -263,9 +253,7 @@ class HomeViewModel @Inject constructor(
         singleJob?.cancel()
         paneJobs.values.forEach { it.cancel() }
         paneJobs.clear()
-        _uiState.update {
-            it.copy(categories = emptyList(), panes = emptyMap(), recommend = SinglePaneState())
-        }
+        _uiState.update { it.copy(categories = emptyList(), panes = emptyMap()) }
     }
 
     private fun loadSingle(sourceId: Long) {
@@ -276,13 +264,12 @@ class HomeViewModel @Inject constructor(
             it.copy(
                 singleSourceId = sourceId,
                 categories = emptyList(),
-                panes = emptyMap(),
-                recommend = SinglePaneState(loading = true),
+                panes = mapOf(LATEST_KEY to SinglePaneState(loading = true)),
             )
         }
+        // 「最新」页和分类并行，快的先出
+        paneJobs[LATEST_KEY] = viewModelScope.launch { loadFirstPane(sourceId, null, LATEST_KEY) }
         singleJob = viewModelScope.launch {
-            // 推荐页和分类并行，快的先出
-            launch { loadRecommend(sourceId) }
             val cached = vodRepository.cachedCategories(sourceId)
             if (_uiState.value.singleSourceId == sourceId && cached.isNotEmpty()) {
                 _uiState.update { it.copy(categories = cached) }
@@ -296,22 +283,6 @@ class HomeViewModel @Inject constructor(
                 // 分类拉取失败不阻塞浏览，保留已有分类继续用
                 is AppResult.Failure -> Unit
             }
-        }
-    }
-
-    private suspend fun loadRecommend(sourceId: Long) {
-        val feed = vodRepository.feedFor(sourceId)
-        // 期间用户切了源，这次结果作废
-        if (_uiState.value.singleSourceId != sourceId) return
-        _uiState.update {
-            it.copy(
-                recommend = SinglePaneState(
-                    items = feed?.items.orEmpty(),
-                    loading = false,
-                    error = feed?.error,
-                    updatedAt = System.currentTimeMillis(),
-                ),
-            )
         }
     }
 
@@ -392,6 +363,9 @@ class HomeViewModel @Inject constructor(
     }
 
     private companion object {
+        /** 「最新」标签（该源最新影片）在 panes 里的 key，空串表示不带 typeId。 */
+        const val LATEST_KEY = ""
+
         /** 单源首页分类缓存的有效期：这段时间内只显示缓存，不再请求接口。 */
         const val PANE_CACHE_TTL_MS = 5 * 60 * 1000L
     }

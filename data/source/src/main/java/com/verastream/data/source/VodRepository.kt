@@ -454,13 +454,13 @@ class VodRepository @Inject constructor(
         // 爬虫源没有苹果CMS 的筛选参数，首页走 homeContent，分类页走 categoryContent
         when (source.type) {
             SourceType.JAR -> return if (typeId.isNullOrBlank()) {
-                jarClient.homeContent(source)
+                homePage(page) { jarClient.homeContent(source) }
             } else {
                 jarClient.categoryContent(source, typeId, page)
             }
 
             SourceType.PYTHON -> return if (typeId.isNullOrBlank()) {
-                pyClient.homeContent(source)
+                homePage(page) { pyClient.homeContent(source) }
             } else {
                 pyClient.categoryContent(source, typeId, page)
             }
@@ -480,6 +480,13 @@ class VodRepository @Inject constructor(
             )
         }
     }
+
+    /**
+     * 爬虫源的首页接口不支持页码：只有第一页，之后直接给空页，
+     * 让「最新」标签翻到底时干净地停下，不再重复请求同一份内容。
+     */
+    private suspend fun homePage(page: Int, load: suspend () -> AppResult<MacCmsPage>): AppResult<MacCmsPage> =
+        if (page <= 1) load() else AppResult.Success(MacCmsPage(page = page, pageCount = 1))
 
     private suspend fun fetchSearchPage(
         source: Source,

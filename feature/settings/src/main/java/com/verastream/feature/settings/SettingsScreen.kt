@@ -178,7 +178,7 @@ fun SettingsScreen(
                         )
                     }
                     Text(
-                        text = "单源首页只在顶部显示一个视频源，推荐页和分类标签都来自该源，" +
+                        text = "单源首页只在顶部显示一个视频源，最新页和分类标签都来自该源，" +
                             "可以在首页标题处切换源。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
