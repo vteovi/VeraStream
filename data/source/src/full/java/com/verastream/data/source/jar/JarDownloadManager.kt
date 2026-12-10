@@ -24,21 +24,6 @@ import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-/** 正在下载的爬虫 jar，供界面显示进度。 */
-data class JarDownload(
-    val url: String,
-    val label: String,
-    val receivedBytes: Long = 0L,
-    /** 服务端没给 Content-Length 时为 0，界面显示不确定进度。 */
-    val totalBytes: Long = 0L,
-) {
-    val percent: Int
-        get() = if (totalBytes > 0) ((receivedBytes * 100) / totalBytes).toInt().coerceIn(0, 100) else 0
-
-    val indeterminate: Boolean
-        get() = totalBytes <= 0
-}
-
 /**
  * 爬虫 jar 的下载与缓存。
  *

@@ -29,12 +29,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** 爬虫解析出的播放地址，连同它要求带的请求头。 */
-data class JarPlayback(
-    val url: String,
-    val headers: Map<String, String> = emptyMap(),
-)
-
 /**
  * TVBox 的 Java 爬虫源（`type: 3`，`api` 形如 `csp_Xxx`）调用入口。
  *
@@ -49,6 +43,9 @@ class JarSourceClient @Inject constructor(
     private val downloads: JarDownloadManager,
     private val dispatchers: AppDispatchers,
 ) {
+
+    /** 完整版打包了爬虫运行时，可以加载 jar 爬虫源。 */
+    val isSupported: Boolean = true
 
     private val loaders = ConcurrentHashMap<String, BaseDexClassLoader>()
     private val spiders = ConcurrentHashMap<String, Spider>()
