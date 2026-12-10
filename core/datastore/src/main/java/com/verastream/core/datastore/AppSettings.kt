@@ -2,6 +2,7 @@ package com.verastream.core.datastore
 
 import com.verastream.core.model.AccentPalette
 import com.verastream.core.model.DarkMode
+import com.verastream.core.model.PlayerOrientation
 
 /** 应用级设置，默认值即"开箱可用"的配置。 */
 data class AppSettings(
@@ -24,6 +25,8 @@ data class AppSettings(
     val homeMode: String = HOME_MODE_AGGREGATE,
     /** 单源首页当前选中的源 id；0 表示还没选过，取第一个启用的源。 */
     val singleHomeSourceId: Long = 0L,
+    /** 播放时的屏幕方向策略。 */
+    val playerOrientation: PlayerOrientation = PlayerOrientation.FOLLOW_SYSTEM,
 ) {
     companion object {
         const val DEFAULT_USER_AGENT =

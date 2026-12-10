@@ -9,6 +9,7 @@ import com.verastream.core.datastore.AppSettings
 import com.verastream.core.datastore.SettingsRepository
 import com.verastream.core.model.AccentPalette
 import com.verastream.core.model.DarkMode
+import com.verastream.core.model.PlayerOrientation
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -99,6 +100,11 @@ class SettingsViewModel @Inject constructor(
 
     fun setAutoPlayNext(value: Boolean) {
         viewModelScope.launch { settingsRepository.setAutoPlayNext(value) }
+    }
+
+    /** 播放时的屏幕方向策略。 */
+    fun setPlayerOrientation(value: PlayerOrientation) {
+        viewModelScope.launch { settingsRepository.setPlayerOrientation(value) }
     }
 
     fun setMaxSearchSources(value: Int) {

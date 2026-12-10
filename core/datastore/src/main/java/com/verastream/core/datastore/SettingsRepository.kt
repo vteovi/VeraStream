@@ -14,6 +14,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.verastream.core.model.AccentPalette
 import com.verastream.core.model.DarkMode
+import com.verastream.core.model.PlayerOrientation
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
 import javax.inject.Inject
@@ -51,6 +52,8 @@ class SettingsRepository @Inject constructor(
         val homeMode = stringPreferencesKey("home_mode")
         /** 单源首页选中的源 id。 */
         val singleHomeSourceId = longPreferencesKey("home_single_source_id")
+        /** 播放时的屏幕方向策略。 */
+        val playerOrientation = stringPreferencesKey("player_orientation")
         /** 旧版本的全局海报尺寸，升级后作为默认海报尺寸的初值。 */
         val legacyPosterSize = stringPreferencesKey("poster_size")
     }
@@ -82,6 +85,9 @@ class SettingsRepository @Inject constructor(
                     ?: defaults.defaultPosterSize,
                 homeMode = prefs[Keys.homeMode] ?: defaults.homeMode,
                 singleHomeSourceId = prefs[Keys.singleHomeSourceId] ?: defaults.singleHomeSourceId,
+                playerOrientation = prefs[Keys.playerOrientation]
+                    ?.let { name -> PlayerOrientation.entries.firstOrNull { it.name == name } }
+                    ?: defaults.playerOrientation,
             )
         }
 
@@ -120,6 +126,9 @@ class SettingsRepository @Inject constructor(
 
     /** 记住单源首页当前选中的源。 */
     suspend fun setSingleHomeSourceId(sourceId: Long) = edit { it[Keys.singleHomeSourceId] = sourceId }
+
+    /** 播放时的屏幕方向策略。 */
+    suspend fun setPlayerOrientation(value: PlayerOrientation) = edit { it[Keys.playerOrientation] = value.name }
 
     /** 每个源自己的海报尺寸，按源独立记忆；没设置过返回 null，由调用方回落到默认尺寸。 */
     fun posterSize(sourceId: Long): Flow<String?> = context.settingsDataStore.data

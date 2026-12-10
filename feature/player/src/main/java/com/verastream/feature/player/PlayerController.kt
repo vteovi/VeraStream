@@ -54,6 +54,10 @@ class PlayerController(
     private var progressJob: Job? = null
     private var lastSavedAt = 0L
     private var lastTarget: PlaybackTarget? = null
+    /** 正在解析的播放请求；新请求/退出播放时会取消它。 */
+    private var loadJob: Job? = null
+    /** 播放请求序号：慢请求晚到时用它判断结果是否已经过期。 */
+    private var loadToken = 0
 
     /** 当前正在使用的播放内核（本机 ExoPlayer 或投屏 CastPlayer）。 */
     val currentPlayer: Player? get() = player
@@ -133,7 +137,10 @@ class PlayerController(
 
     fun load(target: PlaybackTarget) {
         lastTarget = target
-        scope.launch {
+        // 上一个目标可能还在解析（慢源要等十几秒），不取消的话它晚到会把新视频顶掉
+        loadJob?.cancel()
+        val token = ++loadToken
+        loadJob = scope.launch {
             settings = settingsRepository.current()
             _state.update {
                 it.copy(
@@ -145,7 +152,11 @@ class PlayerController(
             }
             player?.setPlaybackSpeed(settings.defaultSpeed)
 
-            when (val result = vodRepository.resolvePlayback(target)) {
+            val result = vodRepository.resolvePlayback(target)
+            // 解析期间又换了目标，或者用户已经退出播放页：这次结果直接丢弃
+            if (token != loadToken || !isActive) return@launch
+
+            when (result) {
                 is AppResult.Success -> {
                     val resolved = result.value
                     _state.update {
@@ -174,6 +185,8 @@ class PlayerController(
 
     /** 用户主动结束播放：停播、清空媒体与状态，便于下次重新进入。 */
     fun stop() {
+        loadToken++
+        loadJob?.cancel()
         saveProgress()
         player?.stop()
         player?.clearMediaItems()

@@ -20,15 +20,18 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import com.verastream.core.model.PlaybackTarget
+import com.verastream.core.model.PlayerOrientation
 import com.verastream.core.datastore.AppSettings
 import com.verastream.core.datastore.SettingsRepository
 import com.verastream.core.ui.theme.VeraStreamTheme
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 /**
  * 播放界面：只负责展示与交互，播放器本体由 [PlaybackEngine] 持有，
@@ -49,13 +52,20 @@ class PlayerActivity : FragmentActivity() {
     /** 是否处于画中画模式：用于识别“从画中画直接进入后台”（点了关闭按钮）。 */
     private var inPipMode = false
 
+    /** 设置里的播放方向策略，进入页面后从设置流里同步。 */
+    private var playerOrientation = PlayerOrientation.FOLLOW_SYSTEM
+
     /** 页面是否已经进入后台（onStop 之后、onStart 之前）。 */
     private var activityStopped = false
 
     private val pipListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) = updatePipParams()
 
-        override fun onVideoSizeChanged(videoSize: VideoSize) = updatePipParams()
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            updatePipParams()
+            // 跟随视频模式下，拿到画面尺寸后才能决定横屏还是竖屏
+            applyOrientation()
+        }
     }
 
     private val notificationPermissionLauncher =
@@ -77,6 +87,13 @@ class PlayerActivity : FragmentActivity() {
             return
         }
         PlaybackService.start(this)
+
+        lifecycleScope.launch {
+            settingsRepository.flow.collect { settings ->
+                playerOrientation = settings.playerOrientation
+                applyOrientation()
+            }
+        }
 
         engine.localPlayer.addListener(pipListener)
         updatePipParams()
@@ -149,6 +166,29 @@ class PlayerActivity : FragmentActivity() {
         super.onResume()
         // 回到全屏（画中画被展开）时清掉标记，避免之后按 Home 进画中画时误判
         if (!isInPictureInPictureMode) inPipMode = false
+    }
+
+    /**
+     * 按设置决定屏幕方向。
+     * 跟随视频时如果还没拿到画面尺寸，先交给系统，等 onVideoSizeChanged 再定。
+     */
+    private fun applyOrientation() {
+        requestedOrientation = when (playerOrientation) {
+            PlayerOrientation.AUTO_ROTATE -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+            PlayerOrientation.FOLLOW_SYSTEM -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            PlayerOrientation.FOLLOW_VIDEO -> videoOrientation()
+        }
+    }
+
+    private fun videoOrientation(): Int {
+        val size = engine.localPlayer.videoSize
+        if (size.width <= 0 || size.height <= 0) return ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        val landscape = size.width * size.pixelWidthHeightRatio >= size.height
+        return if (landscape) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        }
     }
 
     /** 横竖屏切换：默认横屏，点一次切到竖屏，再点回横屏（跟随设备方向）。 */

@@ -50,6 +50,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.verastream.core.datastore.AppSettings
 import com.verastream.core.model.AccentPalette
 import com.verastream.core.model.DarkMode
+import com.verastream.core.model.PlayerOrientation
 import com.verastream.core.ui.component.PosterSizeSpec
 import com.verastream.core.ui.theme.color
 
@@ -279,6 +280,24 @@ fun SettingsScreen(
                                 selected = settings.defaultSpeed == speed,
                                 onClick = { viewModel.setDefaultSpeed(speed) },
                                 label = { Text("${speed}x") },
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                Column {
+                    Text(
+                        text = "播放屏幕方向",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PlayerOrientation.entries.forEach { orientation ->
+                            FilterChip(
+                                selected = settings.playerOrientation == orientation,
+                                onClick = { viewModel.setPlayerOrientation(orientation) },
+                                label = { Text(orientation.label) },
                             )
                         }
                     }
