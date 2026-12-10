@@ -26,7 +26,7 @@ android {
         versionName = "0.25.1"
     }
 
-    // full：完整版（含 TVBox 爬虫源）；lite：精简版（只有苹果CMS 采集站），两个 APK 可以同时安装
+    // full：完整版（含 TVBox 爬虫源）；lite：Lite 版（只有苹果CMS 采集站），两个 APK 可以同时安装
     flavorDimensions += "edition"
     productFlavors {
         create("full") {
@@ -36,7 +36,7 @@ android {
             dimension = "edition"
             applicationIdSuffix = ".lite"
             versionNameSuffix = "-lite"
-            resValue("string", "app_name", "VeraStream 精简版")
+            resValue("string", "app_name", "VeraStream Lite")
         }
     }
 

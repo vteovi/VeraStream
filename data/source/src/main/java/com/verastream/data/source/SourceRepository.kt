@@ -278,9 +278,9 @@ class SourceRepository @Inject constructor(
         val now = System.currentTimeMillis()
 
         entries.forEach { entry ->
-            // 精简版没有爬虫运行时，订阅里的 jar 源直接跳过，并在导入结果里说明原因
+            // Lite 版没有爬虫运行时，订阅里的 jar 源直接跳过，并在导入结果里说明原因
             if (entry.type == SourceType.JAR && !jarClient.isSupported) {
-                skipped += SubscriptionParseResult.SkippedEntry(entry.name, "精简版不支持爬虫源")
+                skipped += SubscriptionParseResult.SkippedEntry(entry.name, "Lite 版不支持爬虫源")
                 return@forEach
             }
             // 爬虫源的 api 是 `csp_Xxx` 类名，不能按接口地址规则补斜杠

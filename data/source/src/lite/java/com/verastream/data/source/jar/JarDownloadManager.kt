@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * 精简版不会下载爬虫 jar，这里保留与完整版一致的入口：
+ * Lite 版不会下载爬虫 jar，这里保留与完整版一致的入口：
  * 进度流恒为空，界面上的下载进度卡片因此永远不会出现。
  */
 @Singleton

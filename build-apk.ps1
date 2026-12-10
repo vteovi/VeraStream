@@ -13,8 +13,8 @@
     - 产物复制为 VeraStream-<版本>-<edition>-<variant>.apk 放在项目根目录
 
 .PARAMETER Edition
-    构建哪个版本：full（完整版，含爬虫源，默认）/ lite（精简版，只有采集站）。
-    两个版本的 applicationId 不同，可以同时安装。
+    构建哪个版本：full（完整版，含爬虫源）/ lite（Lite 版，只有采集站）/ both（默认，两个都打）。
+    两个版本 applicationId 不同，可以同时安装。
 
 .PARAMETER Install
     构建完成后通过 adb 覆盖安装到已连接设备（需开启 USB 调试）。
@@ -36,8 +36,8 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('full', 'lite')]
-    [string]$Edition = 'full',
+    [ValidateSet('full', 'lite', 'both')]
+    [string]$Edition = 'both',
     [switch]$Install,
     [switch]$DebugApk,
     [switch]$Clean
@@ -116,14 +116,18 @@ if ($subject) { Write-Host "[ver  ] 依据最新 commit: $subject" -ForegroundCo
 # ---------- 构建 ----------
 $variant = if ($DebugApk) { 'debug' } else { 'release' }
 $variantTask = $variant.Substring(0, 1).ToUpper() + $variant.Substring(1)
-$editionTask = $Edition.Substring(0, 1).ToUpper() + $Edition.Substring(1)
+# both 会一次把两个版本都打出来：完整版 + Lite 版
+$editions = if ($Edition -eq 'both') { @('full', 'lite') } else { @($Edition) }
 $tasks = @()
 if ($Clean) { $tasks += 'clean' }
 # 有 flavor 维度后必须指定到具体变体：assembleRelease 会同时打 full/lite 两个包
-$tasks += ":app:assemble$editionTask$variantTask"
+foreach ($item in $editions) {
+    $editionTask = $item.Substring(0, 1).ToUpper() + $item.Substring(1)
+    $tasks += ":app:assemble$editionTask$variantTask"
+}
 
 Write-Host ""
-Write-Host "[build] 开始构建 VeraStream $version ($Edition $variant)" -ForegroundColor Cyan
+Write-Host "[build] 开始构建 VeraStream $version ($($editions -join ' + ') $variant)" -ForegroundColor Cyan
 Write-Host "[build] gradlew $($tasks -join ' ')" -ForegroundColor DarkGray
 
 $buildStartedAt = Get-Date
@@ -143,23 +147,29 @@ if ($exitCode -ne 0) {
 
 # ---------- 复制产物 ----------
 # 产物路径带 flavor 维度：app/build/outputs/apk/<edition>/<variant>/app-<edition>-<variant>.apk
-$apkPath = Join-Path $root "app\build\outputs\apk\$Edition\$variant\app-$Edition-$variant.apk"
-if (-not (Test-Path $apkPath)) {
-    throw "构建成功但未找到产物：$apkPath"
-}
-# 防呆：产物比本次构建开始时间还旧，说明拿到的是上次的残留（比如输出路径改过），
-# 报错总比悄悄装上一个旧包好
-if ((Get-Item $apkPath).LastWriteTime -lt $buildStartedAt) {
-    throw "产物比本次构建还旧（$apkPath），像是旧残留。请先执行 .\build-apk.ps1 -Edition $Edition -Clean"
+# 每个版本都复制一份到项目根目录：VeraStream-<版本>-<edition>-<variant>.apk
+$producedApks = @()
+foreach ($item in $editions) {
+    $apkPath = Join-Path $root "app\build\outputs\apk\$item\$variant\app-$item-$variant.apk"
+    if (-not (Test-Path $apkPath)) {
+        throw "构建成功但未找到产物：$apkPath"
+    }
+    # 防呆：产物比本次构建开始时间还旧，说明拿到的是上次的残留（比如输出路径改过），
+    # 报错总比悄悄装上一个旧包好
+    if ((Get-Item $apkPath).LastWriteTime -lt $buildStartedAt) {
+        throw "产物比本次构建还旧（$apkPath），像是旧残留。请先执行 .\build-apk.ps1 -Edition $Edition -Clean"
+    }
+    $targetApk = Join-Path $root ("VeraStream-{0}-{1}-{2}.apk" -f $version, $item, $variant)
+    Copy-Item $apkPath $targetApk -Force
+    $producedApks += $targetApk
 }
 
-$targetApk = Join-Path $root ("VeraStream-{0}-{1}-{2}.apk" -f $version, $Edition, $variant)
-Copy-Item $apkPath $targetApk -Force
-
-$sizeMb = [math]::Round((Get-Item $targetApk).Length / 1MB, 1)
 Write-Host ""
 Write-Host "[done ] 构建成功，耗时 $([math]::Round($stopwatch.Elapsed.TotalMinutes, 1)) 分钟" -ForegroundColor Green
-Write-Host "[apk  ] $targetApk ($sizeMb MB)" -ForegroundColor Green
+foreach ($produced in $producedApks) {
+    $sizeMb = [math]::Round((Get-Item $produced).Length / 1MB, 1)
+    Write-Host "[apk  ] $produced ($sizeMb MB)" -ForegroundColor Green
+}
 
 # ---------- 可选安装 ----------
 if ($Install) {
@@ -176,10 +186,12 @@ if ($Install) {
     }
 
     Write-Host "[adb  ] 开始安装到设备" -ForegroundColor Cyan
-    & adb install -r $targetApk
-    if ($LASTEXITCODE -ne 0) {
-        Write-Warning "安装失败（退出码 $LASTEXITCODE）。若提示签名不一致，请先卸载手机上的旧版本。"
-    } else {
-        Write-Host "[adb  ] 安装完成" -ForegroundColor Green
+    foreach ($produced in $producedApks) {
+        & adb install -r $produced
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "安装失败：$produced（退出码 $LASTEXITCODE）。若提示签名不一致，请先卸载手机上的旧版本。"
+        } else {
+            Write-Host "[adb  ] 安装完成：$(Split-Path $produced -Leaf)" -ForegroundColor Green
+        }
     }
 }

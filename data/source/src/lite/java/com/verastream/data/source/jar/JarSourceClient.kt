@@ -8,14 +8,14 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * 精简版没有打包 TVBox 爬虫运行时（`:thirdparty:catvod`），
+ * Lite 版没有打包 TVBox 爬虫运行时（`:thirdparty:catvod`），
  * 这里保留与完整版完全相同的入口，调用一律返回「不支持」，
  * 业务层（[com.verastream.data.source.VodRepository] 等）就不用区分两个版本。
  */
 @Singleton
 class JarSourceClient @Inject constructor() {
 
-    /** 精简版只能播放苹果CMS 采集站，不能加载 jar 爬虫源。 */
+    /** Lite 版只能播放苹果CMS 采集站，不能加载 jar 爬虫源。 */
     val isSupported: Boolean = false
 
     suspend fun homeContent(source: Source): AppResult<MacCmsPage> = unsupported()
@@ -32,5 +32,5 @@ class JarSourceClient @Inject constructor() {
         unsupported()
 
     private fun <T> unsupported(): AppResult<T> =
-        AppResult.Failure(DataError.Parse("精简版不支持爬虫源"))
+        AppResult.Failure(DataError.Parse("Lite 版不支持爬虫源"))
 }
