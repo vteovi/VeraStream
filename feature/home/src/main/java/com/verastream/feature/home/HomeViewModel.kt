@@ -18,6 +18,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -48,6 +52,10 @@ data class HomeUiState(
     val panes: Map<String, SinglePaneState> = emptyMap(),
     /** 单源首页的推荐页：该源最新影片。 */
     val recommend: SinglePaneState = SinglePaneState(),
+    /** 海报展示方式（Poster / Landscape / Waterfall），与分类页共用该源的设置。 */
+    val layout: String = "Poster",
+    /** 海报尺寸档位：站点设置过就用站点的，否则用默认尺寸。 */
+    val posterSize: String = "SMALL",
 ) {
     val hasSources: Boolean get() = sources.isNotEmpty()
 
@@ -117,6 +125,21 @@ class HomeViewModel @Inject constructor(
                 }
             }
         }
+        // 单源首页的海报展示方式与尺寸按源记忆，和分类页共用同一份设置
+        viewModelScope.launch {
+            _uiState.map { it.singleSourceId }.distinctUntilChanged().collectLatest { sourceId ->
+                if (sourceId <= 0L) return@collectLatest
+                combine(
+                    settingsRepository.browseLayout(sourceId),
+                    settingsRepository.posterSize(sourceId),
+                    settingsRepository.flow,
+                ) { layout, siteSize, settings ->
+                    (layout ?: "Poster") to (siteSize ?: settings.defaultPosterSize)
+                }.collect { (layout, size) ->
+                    _uiState.update { it.copy(layout = layout, posterSize = size) }
+                }
+            }
+        }
     }
 
     /** 只重试某一个源，其他源的内容保持不动。 */
@@ -158,6 +181,22 @@ class HomeViewModel @Inject constructor(
         if (sourceId <= 0L) return
         _uiState.update { it.copy(recommend = it.recommend.copy(loading = true, error = null)) }
         viewModelScope.launch { loadRecommend(sourceId) }
+    }
+
+    /** 切换当前源的海报展示方式（与分类页共用同一份设置）。 */
+    fun setLayout(layoutName: String) {
+        val sourceId = _uiState.value.singleSourceId
+        if (sourceId <= 0L) return
+        _uiState.update { it.copy(layout = layoutName) }
+        viewModelScope.launch { settingsRepository.setBrowseLayout(sourceId, layoutName) }
+    }
+
+    /** 切换当前源的海报尺寸（与分类页共用同一份设置）。 */
+    fun setPosterSize(sizeName: String) {
+        val sourceId = _uiState.value.singleSourceId
+        if (sourceId <= 0L) return
+        _uiState.update { it.copy(posterSize = sizeName) }
+        viewModelScope.launch { settingsRepository.setPosterSize(sourceId, sizeName) }
     }
 
     /**

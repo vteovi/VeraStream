@@ -1,35 +1,50 @@
 package com.verastream.feature.home
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CropLandscape
+import androidx.compose.material.icons.filled.CropPortrait
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.ViewStream
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -47,31 +62,42 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.SingletonImageLoader
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
 import com.verastream.core.model.Source
+import com.verastream.core.model.VodSummary
 import com.verastream.core.ui.component.EmptyState
 import com.verastream.core.ui.component.ErrorState
 import com.verastream.core.ui.component.PosterCard
+import com.verastream.core.ui.component.PosterLayout
+import com.verastream.core.ui.component.PosterSizeSpec
+import com.verastream.core.ui.component.WaterfallPosterCard
 import kotlin.math.abs
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 /**
  * 单源首页：设置里切到「单源首页」时整页换成这个页面。
  *
  * 结构与分类页一致——顶部是源切换下拉，下面是「推荐 + 各分类」标签，
- * 标签页之间左右滑动，推荐页显示该源最新影片，分类页支持触底续载。
+ * 标签页之间左右滑动，右上角还有和分类页一样的显示模式切换（竖向/横向/瀑布流，长按选尺寸）。
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun SingleHomeScreen(
     state: HomeUiState,
@@ -82,6 +108,12 @@ fun SingleHomeScreen(
     onOpenSettings: () -> Unit,
     onOpenLibrary: () -> Unit,
 ) {
+    val layout = PosterLayout.fromName(state.layout)
+    val posterSize = PosterSizeSpec.fromName(state.posterSize)
+    var showSizeMenu by remember { mutableStateOf(false) }
+    // 瀑布流的图片宽高比缓存，避免卡片滚到眼前才开始变高
+    val ratioCache = remember { mutableStateMapOf<String, Float>() }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -96,6 +128,59 @@ fun SingleHomeScreen(
                 actions = {
                     IconButton(onClick = onOpenSearch) {
                         Icon(Icons.Filled.Search, contentDescription = "搜索")
+                    }
+                    // 与分类页相同的显示模式按钮：点按循环切换，长按选海报尺寸
+                    Box {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .combinedClickable(
+                                    onClick = {
+                                        viewModel.setLayout(
+                                            when (layout) {
+                                                PosterLayout.Poster -> PosterLayout.Landscape
+                                                PosterLayout.Landscape -> PosterLayout.Waterfall
+                                                PosterLayout.Waterfall -> PosterLayout.Poster
+                                            }.name,
+                                        )
+                                    },
+                                    onLongClick = { showSizeMenu = true },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = when (layout) {
+                                    PosterLayout.Poster -> Icons.Filled.CropPortrait
+                                    PosterLayout.Landscape -> Icons.Filled.CropLandscape
+                                    PosterLayout.Waterfall -> Icons.Filled.ViewStream
+                                },
+                                contentDescription = when (layout) {
+                                    PosterLayout.Poster -> "当前竖向海报，点按切换横向海报，长按设置海报尺寸"
+                                    PosterLayout.Landscape -> "当前横向海报，点按切换瀑布流，长按设置海报尺寸"
+                                    PosterLayout.Waterfall -> "当前瀑布流，点按切换竖向海报，长按设置海报尺寸"
+                                },
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showSizeMenu,
+                            onDismissRequest = { showSizeMenu = false },
+                        ) {
+                            PosterSizeSpec.entries.forEach { size ->
+                                DropdownMenuItem(
+                                    text = { Text("海报尺寸 ${size.label}") },
+                                    trailingIcon = {
+                                        if (size == posterSize) {
+                                            Icon(Icons.Filled.Check, contentDescription = "已选中")
+                                        }
+                                    },
+                                    onClick = {
+                                        viewModel.setPosterSize(size.name)
+                                        showSizeMenu = false
+                                    },
+                                )
+                            }
+                        }
                     }
                     IconButton(onClick = onOpenLibrary) {
                         Icon(Icons.Filled.Bookmark, contentDescription = "收藏与历史")
@@ -125,6 +210,9 @@ fun SingleHomeScreen(
                 SingleSourceContent(
                     state = state,
                     viewModel = viewModel,
+                    layout = layout,
+                    posterSize = posterSize,
+                    ratioCache = ratioCache,
                     onOpenDetail = onOpenDetail,
                 )
             }
@@ -132,10 +220,14 @@ fun SingleHomeScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SingleSourceContent(
     state: HomeUiState,
     viewModel: HomeViewModel,
+    layout: PosterLayout,
+    posterSize: PosterSizeSpec,
+    ratioCache: SnapshotStateMap<String, Float>,
     onOpenDetail: (Long, String) -> Unit,
 ) {
     // 第一个标签固定是推荐，后面是该源的分类
@@ -184,6 +276,9 @@ private fun SingleSourceContent(
             if (page == 0) {
                 RecommendPage(
                     pane = state.recommend,
+                    layout = layout,
+                    posterSize = posterSize,
+                    ratioCache = ratioCache,
                     onOpenDetail = onOpenDetail,
                     onRetry = viewModel::retryRecommend,
                 )
@@ -191,6 +286,9 @@ private fun SingleSourceContent(
                 HomeCategoryPage(
                     typeId = tab.first,
                     pane = state.pane(tab.first),
+                    layout = layout,
+                    posterSize = posterSize,
+                    ratioCache = ratioCache,
                     // 只有当前页参与续载
                     isActive = pagerState.currentPage == page,
                     onOpenDetail = onOpenDetail,
@@ -203,13 +301,18 @@ private fun SingleSourceContent(
     }
 }
 
-/** 推荐页：该源最新一批影片，用网格铺满一屏。 */
+/** 推荐页：该源最新一批影片，按当前显示模式铺满一屏。 */
 @Composable
 private fun RecommendPage(
     pane: SinglePaneState,
+    layout: PosterLayout,
+    posterSize: PosterSizeSpec,
+    ratioCache: SnapshotStateMap<String, Float>,
     onOpenDetail: (Long, String) -> Unit,
     onRetry: () -> Unit,
 ) {
+    val gridState = rememberLazyGridState()
+    val staggeredState = rememberLazyStaggeredGridState()
     when {
         pane.error != null && pane.items.isEmpty() ->
             ErrorState(pane.error, onRetry, Modifier.fillMaxSize())
@@ -221,23 +324,19 @@ private fun RecommendPage(
 
         pane.items.isEmpty() -> EmptyState("这个源暂时没有内容")
 
-        else -> LazyVerticalGrid(
-            columns = GridCells.Adaptive(104.dp),
-            contentPadding = PaddingValues(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            items(pane.items, key = { "${it.sourceId}-${it.vodId}" }) { vod ->
-                PosterCard(
-                    title = vod.name,
-                    posterUrl = vod.pic,
-                    subtitle = vod.remarks,
-                    width = null,
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
-                )
-            }
-        }
+        else -> VodGrid(
+            items = pane.items,
+            pane = pane,
+            layout = layout,
+            posterSize = posterSize,
+            ratioCache = ratioCache,
+            gridState = gridState,
+            staggeredState = staggeredState,
+            // 推荐页不翻页，没有加载更多
+            showFooter = false,
+            onLoadMore = {},
+            onOpenDetail = onOpenDetail,
+        )
     }
 }
 
@@ -246,6 +345,9 @@ private fun RecommendPage(
 private fun HomeCategoryPage(
     typeId: String?,
     pane: SinglePaneState,
+    layout: PosterLayout,
+    posterSize: PosterSizeSpec,
+    ratioCache: SnapshotStateMap<String, Float>,
     isActive: Boolean,
     onOpenDetail: (Long, String) -> Unit,
     onRetry: () -> Unit,
@@ -254,6 +356,7 @@ private fun HomeCategoryPage(
 ) {
     LaunchedEffect(typeId) { onEnsureLoaded() }
     val gridState = rememberLazyGridState()
+    val staggeredState = rememberLazyStaggeredGridState()
 
     LaunchedEffect(isActive) {
         if (!isActive) return@LaunchedEffect
@@ -281,24 +384,153 @@ private fun HomeCategoryPage(
 
         pane.items.isEmpty() -> EmptyState("该分类下暂时没有内容")
 
-        else -> LazyVerticalGrid(
-            columns = GridCells.Adaptive(104.dp),
-            state = gridState,
-            contentPadding = PaddingValues(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            items(pane.items, key = { "${it.sourceId}-${it.vodId}" }) { vod ->
-                PosterCard(
-                    title = vod.name,
-                    posterUrl = vod.pic,
-                    subtitle = vod.remarks,
-                    width = null,
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
-                )
+        else -> VodGrid(
+            items = pane.items,
+            pane = pane,
+            layout = layout,
+            posterSize = posterSize,
+            ratioCache = ratioCache,
+            gridState = gridState,
+            staggeredState = staggeredState,
+            showFooter = true,
+            onLoadMore = onLoadMore,
+            onOpenDetail = onOpenDetail,
+        )
+    }
+}
+
+/** 按显示模式渲染影片网格；三种模式的列数都跟随海报尺寸档位。 */
+@Composable
+private fun VodGrid(
+    items: List<VodSummary>,
+    pane: SinglePaneState,
+    layout: PosterLayout,
+    posterSize: PosterSizeSpec,
+    ratioCache: SnapshotStateMap<String, Float>,
+    gridState: LazyGridState,
+    staggeredState: LazyStaggeredGridState,
+    showFooter: Boolean,
+    onLoadMore: () -> Unit,
+    onOpenDetail: (Long, String) -> Unit,
+) {
+    val platformContext = LocalPlatformContext.current
+
+    // 预取海报尺寸：瀑布流一开始就按最终高度排版，避免滚动时卡片不断变高
+    LaunchedEffect(items, layout) {
+        if (layout != PosterLayout.Waterfall) return@LaunchedEffect
+        val pending = items.mapNotNull { it.pic }
+            .filter { it.isNotBlank() && it !in ratioCache }
+        if (pending.isEmpty()) return@LaunchedEffect
+        val loader = SingletonImageLoader.get(platformContext)
+        pending.chunked(4).forEach { chunk ->
+            coroutineScope {
+                chunk.forEach { url ->
+                    launch {
+                        val request = ImageRequest.Builder(platformContext)
+                            .data(url)
+                            .size(240)
+                            .build()
+                        val result = runCatching { loader.execute(request) }.getOrNull()
+                        if (result is SuccessResult) {
+                            val width = result.image.width
+                            val height = result.image.height
+                            if (width > 0 && height > 0) {
+                                ratioCache[url] = width.toFloat() / height
+                            }
+                        }
+                    }
+                }
             }
-            paneFooter(pane, onLoadMore)
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        when (layout) {
+            PosterLayout.Poster -> {
+                val columns = (maxWidth.value / posterSize.posterWidth).toInt().coerceIn(2, 8)
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns),
+                    state = gridState,
+                    contentPadding = PaddingValues(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    items(items, key = { "${it.sourceId}-${it.vodId}" }) { vod ->
+                        PosterCard(
+                            title = vod.name,
+                            posterUrl = vod.pic,
+                            subtitle = vod.remarks,
+                            width = null,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
+                        )
+                    }
+                    if (showFooter) paneFooter(pane, onLoadMore)
+                }
+            }
+
+            PosterLayout.Landscape -> {
+                val columns = (maxWidth.value / posterSize.landscapeWidth).toInt().coerceIn(1, 5)
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns),
+                    state = gridState,
+                    contentPadding = PaddingValues(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    items(items, key = { "${it.sourceId}-${it.vodId}" }) { vod ->
+                        PosterCard(
+                            title = vod.name,
+                            posterUrl = vod.pic,
+                            subtitle = vod.remarks,
+                            width = null,
+                            modifier = Modifier.fillMaxWidth(),
+                            aspectRatio = 16f / 10f,
+                            onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
+                        )
+                    }
+                    if (showFooter) paneFooter(pane, onLoadMore)
+                }
+            }
+
+            PosterLayout.Waterfall -> {
+                val columns = (maxWidth.value / posterSize.waterfallWidth).toInt().coerceIn(1, 6)
+                LazyVerticalStaggeredGrid(
+                    columns = StaggeredGridCells.Fixed(columns),
+                    state = staggeredState,
+                    contentPadding = PaddingValues(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalItemSpacing = 14.dp,
+                ) {
+                    staggeredItems(items = items, key = { "${it.sourceId}-${it.vodId}" }) { vod ->
+                        WaterfallPosterCard(
+                            title = vod.name,
+                            posterUrl = vod.pic,
+                            subtitle = vod.remarks,
+                            ratio = ratioCache[vod.pic.orEmpty()],
+                            onRatioResolved = { resolved ->
+                                val key = vod.pic.orEmpty()
+                                if (key.isNotEmpty()) ratioCache[key] = resolved
+                            },
+                            onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
+                        )
+                    }
+                    if (showFooter) {
+                        if (pane.loadingMore) {
+                            item(span = StaggeredGridItemSpan.FullLine) {
+                                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+                        if (pane.error != null && pane.items.isNotEmpty() && !pane.loadingMore) {
+                            item(span = StaggeredGridItemSpan.FullLine) {
+                                LoadMoreRetry(onLoadMore)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -320,17 +552,22 @@ private fun LazyGridScope.paneFooter(pane: SinglePaneState, onLoadMore: () -> Un
     }
     if (pane.error != null && pane.items.isNotEmpty() && !pane.loadingMore) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Text(
-                text = "加载更多失败，点按重试",
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onLoadMore)
-                    .padding(16.dp),
-                color = MaterialTheme.colorScheme.error,
-                textAlign = TextAlign.Center,
-            )
+            LoadMoreRetry(onLoadMore)
         }
     }
+}
+
+@Composable
+private fun LoadMoreRetry(onLoadMore: () -> Unit) {
+    Text(
+        text = "加载更多失败，点按重试",
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onLoadMore)
+            .padding(16.dp),
+        color = MaterialTheme.colorScheme.error,
+        textAlign = TextAlign.Center,
+    )
 }
 
 /** 顶栏的源切换下拉：显示当前源名，展开列出所有启用的源。 */
