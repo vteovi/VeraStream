@@ -10,6 +10,7 @@ import com.verastream.core.model.DataError
 import com.verastream.core.model.Source
 import com.verastream.core.network.HttpEngine
 import com.verastream.data.source.jar.JarPlayback
+import com.verastream.data.source.jar.SourceCrashMarker
 import com.verastream.data.source.jar.SpiderCrashGuard
 import com.verastream.data.source.jar.TvBoxJson
 import com.verastream.data.source.maccms.MacCmsPage
@@ -37,6 +38,7 @@ class PySourceClient @Inject constructor(
     @ApplicationContext private val context: Context,
     private val http: HttpEngine,
     private val dispatchers: AppDispatchers,
+    private val crashMarker: SourceCrashMarker,
 ) {
 
     /** 完整版打包了 Python 运行时，可以加载 `.py` 爬虫源。 */
@@ -107,27 +109,34 @@ class PySourceClient @Inject constructor(
         source: Source,
         block: (Spider) -> String?,
     ): AppResult<String> = withContext(dispatchers.io) {
-        val spider = when (val result = spiderFor(source)) {
-            is AppResult.Failure -> return@withContext AppResult.Failure(result.error)
-            is AppResult.Success -> result.value
-        }
-        val json = try {
-            SpiderCrashGuard.enter()
-            block(spider)
-        } catch (e: CancellationException) {
-            evict(spider)
-            throw e
-        } catch (t: Throwable) {
-            // 脚本把实例搞坏了，下次重新加载
-            evict(spider)
-            return@withContext AppResult.Failure(DataError.Unknown(t.message ?: "Python 源执行出错"))
+        // Python 脚本崩溃是进程级的，Java 层拦不住：执行前先留标记，正常返回再清除，
+        // 下次启动如果标记还在，就把这个源关掉，避免一打开 App 就闪退
+        crashMarker.begin(source)
+        try {
+            val spider = when (val result = spiderFor(source)) {
+                is AppResult.Failure -> return@withContext AppResult.Failure(result.error)
+                is AppResult.Success -> result.value
+            }
+            val json = try {
+                SpiderCrashGuard.enter()
+                block(spider)
+            } catch (e: CancellationException) {
+                evict(spider)
+                throw e
+            } catch (t: Throwable) {
+                // 脚本把实例搞坏了，下次重新加载
+                evict(spider)
+                return@withContext AppResult.Failure(DataError.Unknown(t.message ?: "Python 源执行出错"))
+            } finally {
+                SpiderCrashGuard.exit()
+            }
+            if (json.isNullOrBlank()) {
+                AppResult.Failure(DataError.Empty("「${source.name}」没有返回内容"))
+            } else {
+                AppResult.Success(json)
+            }
         } finally {
-            SpiderCrashGuard.exit()
-        }
-        if (json.isNullOrBlank()) {
-            AppResult.Failure(DataError.Empty("「${source.name}」没有返回内容"))
-        } else {
-            AppResult.Success(json)
+            crashMarker.end()
         }
     }
 

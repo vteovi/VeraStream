@@ -1,6 +1,7 @@
 package com.verastream.app
 
 import android.app.Application
+import android.widget.Toast
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -8,9 +9,13 @@ import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import com.verastream.data.source.SourceRepository
+import com.verastream.data.source.jar.SourceCrashMarker
 import com.verastream.data.source.jar.SpiderCrashGuard
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 import timber.log.Timber
@@ -20,6 +25,12 @@ class VeraStreamApp : Application(), SingletonImageLoader.Factory {
 
     @Inject
     lateinit var okHttpClient: OkHttpClient
+
+    @Inject
+    lateinit var sourceRepository: SourceRepository
+
+    @Inject
+    lateinit var crashMarker: SourceCrashMarker
 
     /** 图片专用的客户端：与接口共用连接池和超时，额外补上缓存头。 */
     private val imageClient: OkHttpClient by lazy {
@@ -35,6 +46,18 @@ class VeraStreamApp : Application(), SingletonImageLoader.Factory {
         }
         // 第三方爬虫线程出错时不要把整个 App 带走
         SpiderCrashGuard.install()
+        // 上次进程是被某个第三方源（多为 Python 爬虫）带走的：先关掉它再进界面，
+        // 否则首页加载同一个源会一直闪退
+        crashMarker.consume()?.let { crashed ->
+            val name = runBlocking(Dispatchers.IO) {
+                sourceRepository.disableCrashedSource(crashed.id)?.name
+            } ?: crashed.name
+            Toast.makeText(
+                this,
+                "「$name」上次导致启动崩溃，已自动关闭并标记为不可用",
+                Toast.LENGTH_LONG,
+            ).show()
+        }
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =

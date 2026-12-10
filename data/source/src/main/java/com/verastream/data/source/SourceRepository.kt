@@ -133,8 +133,8 @@ class SourceRepository @Inject constructor(
     }
 
     /**
-     * 一键清除不可用的源：删除检测失败（DEGRADED / DEAD）的源及其分类缓存，
-     * 未检测（UNKNOWN）与正常的源保留。返回删除的条数。
+     * 一键清除不可用的源：只删除检测为不可用（DEAD）的源及其分类缓存，
+     * 不稳定（DEGRADED）与未检测（UNKNOWN）的源先保留。返回删除的条数。
      */
     suspend fun deleteUnhealthy(): Int = withContext(dispatchers.io) {
         val ids = sourceDao.getUnhealthyIds()
@@ -146,7 +146,7 @@ class SourceRepository @Inject constructor(
 
     /**
      * 一键清除已关闭的源：删除开关处于关闭状态的源及其分类缓存，返回删除的条数。
-     * 开关只由用户自己决定，检测结果不会自动改开关，所以这里的都是用户关掉的源。
+     * 检测失败会被自动关闭，因此这里包含检测不可用 / 不稳定的源，也包含用户手动关掉的源。
      */
     suspend fun deleteDisabled(): Int = withContext(dispatchers.io) {
         val ids = sourceDao.getDisabledIds()
@@ -157,8 +157,25 @@ class SourceRepository @Inject constructor(
     }
 
     /**
+     * 上次启动因某个源崩溃（进程级 crash，多见于 Python / jar 爬虫脚本）：
+     * 把它标记为不可用并关闭，让下次启动不再加载它。源已被删除时返回 null。
+     */
+    suspend fun disableCrashedSource(id: Long): Source? = withContext(dispatchers.io) {
+        val entity = sourceDao.getById(id) ?: return@withContext null
+        val updated = entity.copy(
+            enabled = false,
+            health = SourceHealth.DEAD.name,
+            lastCheckedAt = System.currentTimeMillis(),
+            failCount = DEAD_THRESHOLD,
+        )
+        sourceDao.update(updated)
+        updated.toModel()
+    }
+
+    /**
      * 探测一次 `ac=list`，成功记延迟，失败累计失败次数，连续 3 次置为不可用。
-     * 只写健康状态，不动启用开关：开关代表用户自己的选择，检测不能偷偷关掉源。
+     * 检测结果同步回启用开关：可用就打开，不稳定 / 不可用就关闭；
+     * 源管理页按可用性排序，关闭的源会排到后面。
      */
     suspend fun checkHealth(source: Source): Source = withContext(dispatchers.io) {
         val settings = settingsRepository.current()
@@ -180,7 +197,9 @@ class SourceRepository @Inject constructor(
         when (result) {
             is AppResult.Success -> {
                 sourceDao.updateHealth(source.id, SourceHealth.OK.name, latency, now, 0)
+                sourceDao.setEnabled(source.id, true)
                 source.copy(
+                    enabled = true,
                     health = SourceHealth.OK,
                     latencyMs = latency,
                     lastCheckedAt = now,
@@ -192,7 +211,9 @@ class SourceRepository @Inject constructor(
                 val failCount = source.failCount + 1
                 val health = if (failCount >= DEAD_THRESHOLD) SourceHealth.DEAD else SourceHealth.DEGRADED
                 sourceDao.updateHealth(source.id, health.name, source.latencyMs, now, failCount)
+                sourceDao.setEnabled(source.id, false)
                 source.copy(
+                    enabled = false,
                     health = health,
                     lastCheckedAt = now,
                     failCount = failCount,

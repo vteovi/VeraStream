@@ -115,18 +115,16 @@ fun SourcesScreen(
     }
 
     if (showClearDialog) {
-        val unhealthyCount = state.sources.count {
-            it.health == SourceHealth.DEGRADED || it.health == SourceHealth.DEAD
-        }
+        val unhealthyCount = state.sources.count { it.health == SourceHealth.DEAD }
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
             title = { Text("清除不可用的源") },
             text = {
                 Text(
                     if (unhealthyCount > 0) {
-                        "将删除 $unhealthyCount 个检测失败的源及其分类缓存，未检测与正常的源会保留。"
+                        "将删除 $unhealthyCount 个不可用的源及其分类缓存，不稳定的源会先保留。"
                     } else {
-                        "当前没有检测失败的源。"
+                        "当前没有不可用的源。"
                     },
                 )
             },
