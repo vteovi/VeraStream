@@ -69,7 +69,7 @@ class SubscriptionParser @Inject constructor() {
                 name = name,
                 api = api,
                 enabled = enabled,
-                type = if (api.contains(".py") && isHttpUrl(api)) SourceType.PYTHON else SourceType.CMS,
+                type = if (api.contains(".py")) SourceType.PYTHON else SourceType.CMS,
             )
         }
         return dedupe(SubscriptionParseResult(entries, skipped))
@@ -90,7 +90,7 @@ class SubscriptionParser @Inject constructor() {
                 name = name,
                 api = api,
                 enabled = obj.bool("enabled") ?: true,
-                type = if (api.contains(".py") && isHttpUrl(api)) SourceType.PYTHON else SourceType.CMS,
+                type = if (api.contains(".py")) SourceType.PYTHON else SourceType.CMS,
             )
         }
         return dedupe(SubscriptionParseResult(entries, skipped))
@@ -125,19 +125,16 @@ class SubscriptionParser @Inject constructor() {
                 return@forEach
             }
 
-            // TVBox 的 Python 爬虫源：api 直接指向 `.py` 脚本，ext 是站点参数
+            // TVBox 的 Python 爬虫源：api 直接指向 `.py` 脚本，ext 是站点参数。
+            // 很多多仓配置里写的是相对路径（`./py/xxx.py`），交给上层按配置地址补全
             if (api.contains(".py")) {
-                if (isHttpUrl(api)) {
-                    entries += SubscriptionEntry(
-                        name = name,
-                        api = api,
-                        enabled = true,
-                        type = SourceType.PYTHON,
-                        ext = extText(obj["ext"]),
-                    )
-                } else {
-                    skipped += SubscriptionParseResult.SkippedEntry(name, "Python 源地址需要以 http 开头")
-                }
+                entries += SubscriptionEntry(
+                    name = name,
+                    api = api,
+                    enabled = true,
+                    type = SourceType.PYTHON,
+                    ext = extText(obj["ext"]),
+                )
                 return@forEach
             }
 

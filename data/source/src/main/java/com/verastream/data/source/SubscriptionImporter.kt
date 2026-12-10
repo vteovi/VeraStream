@@ -43,7 +43,7 @@ class SubscriptionImporter @Inject constructor(
                     skipped += SubscriptionParseResult.SkippedEntry(host, parsed.error.message ?: "解析失败")
 
                 is AppResult.Success -> {
-                    entries += resolveJars(parsed.value.entries, url)
+                    entries += resolveLocations(parsed.value.entries, url)
                     skipped += parsed.value.skipped
                     parsed.value.subscriptionUrls
                         .take(MAX_SUB_CONFIGS)
@@ -69,30 +69,36 @@ class SubscriptionImporter @Inject constructor(
     private fun hostOf(link: String): String =
         link.substringAfter("://", link).substringBefore('/').removePrefix("www.").ifBlank { link }
 
-    /** TVBox 配置里的爬虫 jar 常写成 `./spider.jar`，要按配置文件自身的地址补全。 */
-    private fun resolveJars(
+    /** TVBox 配置里的爬虫 jar / Python 脚本常写成相对路径，要按配置文件自身的地址补全。 */
+    private fun resolveLocations(
         entries: List<SubscriptionEntry>,
         configUrl: String,
     ): List<SubscriptionEntry> = entries.map { entry ->
-        if (entry.type != SourceType.JAR) entry else entry.copy(jarUrl = resolveJar(entry.jarUrl, configUrl))
+        when (entry.type) {
+            SourceType.JAR -> entry.copy(jarUrl = resolveJar(entry.jarUrl, configUrl))
+            SourceType.PYTHON -> entry.copy(api = resolveUrl(entry.api, configUrl))
+            else -> entry
+        }
     }
 
     private fun resolveJar(jar: String?, configUrl: String): String? {
         val raw = jar?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val path = raw.substringBefore(";md5;").trim()
-        if (path.startsWith("http://") || path.startsWith("https://") ||
-            path.startsWith("file") || path.startsWith("assets")
-        ) {
-            return raw
-        }
+        if (path.startsWith("file") || path.startsWith("assets")) return raw
         val md5 = raw.substringAfter(";md5;", "").trim()
         val suffix = if (md5.isEmpty()) "" else ";md5;$md5"
-        val resolved = when {
-            path.startsWith("//") -> "https:$path"
-            else -> runCatching { java.net.URI(configUrl).resolve(path).toString() }.getOrNull()
-                ?: configUrl.substringBeforeLast('/') + "/" + path.removePrefix("./")
+        return resolveUrl(path, configUrl) + suffix
+    }
+
+    /** 相对地址按配置文件地址补全；已经是完整 http 地址的原样返回。 */
+    private fun resolveUrl(path: String, configUrl: String): String {
+        val raw = path.trim()
+        if (raw.startsWith("http://") || raw.startsWith("https://")) return raw
+        return when {
+            raw.startsWith("//") -> "https:$raw"
+            else -> runCatching { java.net.URI(configUrl).resolve(raw).toString() }.getOrNull()
+                ?: configUrl.substringBeforeLast('/') + "/" + raw.removePrefix("./")
         }
-        return resolved + suffix
     }
 
     private companion object {

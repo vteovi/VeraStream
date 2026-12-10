@@ -58,12 +58,14 @@ class SourceRepository @Inject constructor(
         apiUrl: String,
         subscriptionName: String? = null,
     ): AppResult<Source> = withContext(dispatchers.io) {
-        val normalized = normalizeApiUrl(apiUrl)
+        // 直接贴 `.py` 地址时按 Python 源保存，不能按采集接口处理
+        val type = if (apiUrl.contains(".py")) SourceType.PYTHON else SourceType.CMS
+        val normalized = if (type == SourceType.PYTHON) apiUrl.trim() else normalizeApiUrl(apiUrl)
         when {
             normalized.isBlank() || !(normalized.startsWith("http://") || normalized.startsWith("https://")) ->
                 AppResult.Failure(DataError.Parse("接口地址需要以 http:// 或 https:// 开头"))
 
-            sourceDao.getByKey(SourceType.CMS.name, normalized, null) != null ->
+            sourceDao.getByKey(type.name, normalized, null) != null ->
                 AppResult.Failure(DataError.Parse("该接口已经添加过了"))
 
             else -> {
@@ -73,6 +75,7 @@ class SourceRepository @Inject constructor(
                         apiUrl = normalized,
                         subscriptionName = subscriptionName,
                         createdAt = System.currentTimeMillis(),
+                        type = type.name,
                     ),
                 )
                 val inserted = sourceDao.getById(id)
@@ -297,6 +300,14 @@ class SourceRepository @Inject constructor(
             val normalized = if (entry.type != SourceType.CMS) entry.api.trim() else normalizeApiUrl(entry.api)
             if (normalized.isBlank()) {
                 skipped += SubscriptionParseResult.SkippedEntry(entry.name, "接口地址为空")
+                return@forEach
+            }
+            // 脚本相对路径只有经订阅链接导入时才能按配置地址补全，粘贴 JSON 时无从推断
+            if (entry.type == SourceType.PYTHON && !normalized.startsWith("http")) {
+                skipped += SubscriptionParseResult.SkippedEntry(
+                    entry.name,
+                    "Python 源是相对路径「$normalized」，请通过订阅链接重新导入",
+                )
                 return@forEach
             }
             val jarUrl = entry.jarUrl?.trim()?.takeIf { it.isNotEmpty() }

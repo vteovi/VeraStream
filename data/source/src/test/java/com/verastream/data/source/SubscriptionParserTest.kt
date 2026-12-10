@@ -107,11 +107,15 @@ class SubscriptionParserTest {
         """.trimIndent()
 
         val result = (parser.parse(raw) as AppResult.Success).value
-        assertEquals(1, result.entries.size)
+        // 相对路径也是 Python 源，由订阅导入按配置地址补全
+        assertEquals(2, result.entries.size)
         assertEquals(SourceType.PYTHON, result.entries[0].type)
         assertEquals("https://a.example.com/spider.py", result.entries[0].api)
         assertEquals("./json", result.entries[0].ext)
-        assertEquals(1, result.skipped.size)
+        assertEquals("Python源", result.entries[0].name)
+        assertEquals(SourceType.PYTHON, result.entries[1].type)
+        assertEquals("./spider.py", result.entries[1].api)
+        assertEquals(0, result.skipped.size)
     }
 
     @Test
