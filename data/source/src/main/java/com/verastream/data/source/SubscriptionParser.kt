@@ -65,7 +65,12 @@ class SubscriptionParser @Inject constructor() {
                 skipped += SubscriptionParseResult.SkippedEntry(name.ifBlank { "未命名" }, "缺少 api 字段")
                 return@forEach
             }
-            entries += SubscriptionEntry(name = name, api = api, enabled = enabled)
+            entries += SubscriptionEntry(
+                name = name,
+                api = api,
+                enabled = enabled,
+                type = if (api.contains(".py") && isHttpUrl(api)) SourceType.PYTHON else SourceType.CMS,
+            )
         }
         return dedupe(SubscriptionParseResult(entries, skipped))
     }
@@ -81,7 +86,12 @@ class SubscriptionParser @Inject constructor() {
                 skipped += SubscriptionParseResult.SkippedEntry(name.ifBlank { "未命名" }, "缺少 api 字段")
                 return@forEach
             }
-            entries += SubscriptionEntry(name = name, api = api, enabled = obj.bool("enabled") ?: true)
+            entries += SubscriptionEntry(
+                name = name,
+                api = api,
+                enabled = obj.bool("enabled") ?: true,
+                type = if (api.contains(".py") && isHttpUrl(api)) SourceType.PYTHON else SourceType.CMS,
+            )
         }
         return dedupe(SubscriptionParseResult(entries, skipped))
     }
@@ -111,6 +121,22 @@ class SubscriptionParser @Inject constructor() {
                         jarUrl = jar,
                         ext = extText(obj["ext"]),
                     )
+                }
+                return@forEach
+            }
+
+            // TVBox 的 Python 爬虫源：api 直接指向 `.py` 脚本，ext 是站点参数
+            if (api.contains(".py")) {
+                if (isHttpUrl(api)) {
+                    entries += SubscriptionEntry(
+                        name = name,
+                        api = api,
+                        enabled = true,
+                        type = SourceType.PYTHON,
+                        ext = extText(obj["ext"]),
+                    )
+                } else {
+                    skipped += SubscriptionParseResult.SkippedEntry(name, "Python 源地址需要以 http 开头")
                 }
                 return@forEach
             }

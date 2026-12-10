@@ -132,8 +132,12 @@ Write-Host "[build] gradlew $($tasks -join ' ')" -ForegroundColor DarkGray
 
 $buildStartedAt = Get-Date
 $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+# Python 运行时安装 pip 包时会往 stderr 写进度，PowerShell 5 在 Stop 模式下会把它当成
+# 致命错误并提前掐断构建，这里放宽到 Continue，只认 Gradle 的退出码
+$ErrorActionPreference = 'Continue'
 & $gradlew @tasks --no-daemon --console=plain
 $exitCode = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
 $stopwatch.Stop()
 
 # 构建结束清理残留 Java 进程（与本项目"构建后不留 Java 进程"的约定一致）

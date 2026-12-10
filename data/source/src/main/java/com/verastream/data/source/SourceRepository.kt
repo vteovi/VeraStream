@@ -19,6 +19,7 @@ import com.verastream.core.model.SubscriptionParseResult
 import com.verastream.data.source.jar.JarSourceClient
 import com.verastream.data.source.maccms.MacCmsClient
 import com.verastream.data.source.maccms.MacCmsUrl
+import com.verastream.data.source.py.PySourceClient
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -39,6 +40,7 @@ class SourceRepository @Inject constructor(
     private val categoryDao: CategoryDao,
     private val client: MacCmsClient,
     private val jarClient: JarSourceClient,
+    private val pyClient: PySourceClient,
     private val settingsRepository: SettingsRepository,
     private val subscriptionParser: SubscriptionParser,
     private val dispatchers: AppDispatchers,
@@ -85,7 +87,8 @@ class SourceRepository @Inject constructor(
 
     suspend fun updateSource(source: Source, newApiUrl: String = source.apiUrl): AppResult<Source> =
         withContext(dispatchers.io) {
-            val normalized = if (source.type == SourceType.JAR) newApiUrl.trim() else normalizeApiUrl(newApiUrl)
+            // 爬虫源的 api 是 `csp_Xxx` 类名或 `.py` 地址，不能按接口地址规则补斜杠
+            val normalized = if (source.type != SourceType.CMS) newApiUrl.trim() else normalizeApiUrl(newApiUrl)
             if (normalized.isBlank()) return@withContext AppResult.Failure(DataError.Parse("接口地址不能为空"))
             val conflict = sourceDao.getByKey(source.type.name, normalized, source.jarUrl)
             if (conflict != null && conflict.id != source.id) {
@@ -146,13 +149,16 @@ class SourceRepository @Inject constructor(
     suspend fun checkHealth(source: Source): Source = withContext(dispatchers.io) {
         val settings = settingsRepository.current()
         val startedAt = System.currentTimeMillis()
-        val result = if (source.type == SourceType.JAR) {
-            // 爬虫可能卡在自己的网络请求里，没有超时保护会堵住整轮检测
-            withTimeoutOrNull(settings.readTimeoutMs + JAR_TIMEOUT_GRACE_MS) {
+        val result = when (source.type) {
+            SourceType.JAR -> withTimeoutOrNull(settings.readTimeoutMs + JAR_TIMEOUT_GRACE_MS) {
                 jarClient.homeContent(source)
             } ?: AppResult.Failure(DataError.Timeout())
-        } else {
-            client.fetch(source, MacCmsUrl.classes(source.apiUrl), settings)
+
+            SourceType.PYTHON -> withTimeoutOrNull(settings.readTimeoutMs + JAR_TIMEOUT_GRACE_MS) {
+                pyClient.homeContent(source)
+            } ?: AppResult.Failure(DataError.Timeout())
+
+            else -> client.fetch(source, MacCmsUrl.classes(source.apiUrl), settings)
         }
         val latency = System.currentTimeMillis() - startedAt
         val now = System.currentTimeMillis()
@@ -211,7 +217,7 @@ class SourceRepository @Inject constructor(
                 .map { group ->
                     async {
                         group.forEach { source ->
-                            val slots = if (source.type == SourceType.JAR) jarSlots else cmsSlots
+                            val slots = if (source.type != SourceType.CMS) jarSlots else cmsSlots
                             onChecking(source.id, true)
                             try {
                                 // 不用 chunked 分批：一批里最慢的源会拖住后面整批，
@@ -230,8 +236,8 @@ class SourceRepository @Inject constructor(
 
     /** 检测分组：采集站按域名归组（同一站点串行），爬虫源各自一组。 */
     private fun checkGroupKey(source: Source): String =
-        if (source.type == SourceType.JAR) {
-            "jar:${source.id}"
+        if (source.type != SourceType.CMS) {
+            "spider:${source.id}"
         } else {
             originOf(source.apiUrl) ?: "api:${source.id}"
         }
@@ -278,13 +284,17 @@ class SourceRepository @Inject constructor(
         val now = System.currentTimeMillis()
 
         entries.forEach { entry ->
-            // Lite 版没有爬虫运行时，订阅里的 jar 源直接跳过，并在导入结果里说明原因
+            // Lite 版没有爬虫运行时，订阅里的爬虫源直接跳过，并在导入结果里说明原因
             if (entry.type == SourceType.JAR && !jarClient.isSupported) {
                 skipped += SubscriptionParseResult.SkippedEntry(entry.name, "Lite 版不支持爬虫源")
                 return@forEach
             }
-            // 爬虫源的 api 是 `csp_Xxx` 类名，不能按接口地址规则补斜杠
-            val normalized = if (entry.type == SourceType.JAR) entry.api.trim() else normalizeApiUrl(entry.api)
+            if (entry.type == SourceType.PYTHON && !pyClient.isSupported) {
+                skipped += SubscriptionParseResult.SkippedEntry(entry.name, "Lite 版不支持 Python 源")
+                return@forEach
+            }
+            // 爬虫源的 api 是 `csp_Xxx` 类名或 `.py` 地址，不能按接口地址规则补斜杠
+            val normalized = if (entry.type != SourceType.CMS) entry.api.trim() else normalizeApiUrl(entry.api)
             if (normalized.isBlank()) {
                 skipped += SubscriptionParseResult.SkippedEntry(entry.name, "接口地址为空")
                 return@forEach
@@ -321,6 +331,10 @@ class SourceRepository @Inject constructor(
                 // 爬虫 jar 与 ext 以订阅里的最新配置为准（也顺手修好旧的相对路径）
                 if (entry.type == SourceType.JAR) {
                     sourceDao.updateJar(existing.id, jarUrl, entry.ext?.takeIf { it.isNotBlank() })
+                }
+                // Python 源没有 jar，只同步 ext
+                if (entry.type == SourceType.PYTHON) {
+                    sourceDao.updateJar(existing.id, null, entry.ext?.takeIf { it.isNotBlank() })
                 }
                 updated++
             }

@@ -44,6 +44,8 @@ dependencies {
     implementation(project(":core:datastore"))
 
     "fullImplementation"(project(":thirdparty:catvod"))
+    // Python 源运行时（Chaquopy + CPython），只有完整版打包
+    "fullImplementation"(project(":thirdparty:chaquo"))
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)

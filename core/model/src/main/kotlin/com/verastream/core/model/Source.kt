@@ -5,19 +5,23 @@ package com.verastream.core.model
  *
  * - [CMS] 苹果CMS 采集接口，`apiUrl` 就是 `api.php/provide/vod` 这类地址；
  * - [JAR] TVBox 的 Java 爬虫源（`type: 3`，`api` 形如 `csp_Xxx`），
- *   需要配合 `jarUrl` 下载并加载爬虫 jar，`ext` 是站点配置参数。
+ *   需要配合 `jarUrl` 下载并加载爬虫 jar，`ext` 是站点配置参数；
+ * - [PYTHON] TVBox 的 Python 爬虫源，`apiUrl` 是 `.py` 脚本地址，
+ *   由内置的 Python 运行时下载并执行，`ext` 是站点配置参数。
  */
 enum class SourceType {
     CMS,
     JAR,
+    PYTHON,
 }
 
 /**
  * 一个用户添加的源。
  *
- * @param apiUrl CMS 源为苹果CMS 接口地址（可带或不带 `?ac=`），JAR 源为 `csp_Xxx` 形式的爬虫类名
+ * @param apiUrl CMS 源为苹果CMS 接口地址（可带或不带 `?ac=`），JAR 源为 `csp_Xxx` 形式的爬虫类名，
+ *   PYTHON 源为 `.py` 脚本地址
  * @param jarUrl JAR 源的爬虫包地址，可能带 `;md5;xxxx` 校验段
- * @param ext JAR 源的站点配置，对象会被序列化成 JSON 字符串
+ * @param ext 爬虫源（JAR / PYTHON）的站点配置，对象会被序列化成 JSON 字符串
  * @param subscriptionName 来源订阅名，手工添加时为 null
  */
 data class Source(

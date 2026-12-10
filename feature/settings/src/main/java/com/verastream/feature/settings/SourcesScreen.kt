@@ -283,7 +283,11 @@ private fun SourceCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (source.type == SourceType.JAR) "爬虫 · ${source.apiUrl}" else source.apiUrl,
+                    text = when (source.type) {
+                        SourceType.JAR -> "爬虫 · ${source.apiUrl}"
+                        SourceType.PYTHON -> "Python · ${source.apiUrl}"
+                        SourceType.CMS -> source.apiUrl
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

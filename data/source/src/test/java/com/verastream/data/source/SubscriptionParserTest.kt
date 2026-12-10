@@ -2,6 +2,7 @@ package com.verastream.data.source
 
 import com.verastream.core.common.AppResult
 import com.verastream.core.model.DataError
+import com.verastream.core.model.SourceType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -79,11 +80,11 @@ class SubscriptionParserTest {
         val raw = """
             {
               "sites": [
-                { "key": "csp_A", "name": "聚合源", "type": 3, "api": "csp_MacCmsApi",
+                { "key": "spider_A", "name": "聚合源", "type": 3,
                   "ext": "https://cj.example.com/api.php/provide/vod/" },
-                { "key": "csp_B", "name": "对象ext", "type": 3, "api": "csp_AppYsV2",
+                { "key": "spider_B", "name": "对象ext", "type": 3,
                   "ext": { "site": "https://ys.example.com/api.php/v1.vod" } },
-                { "key": "csp_C", "name": "纯脚本", "type": 3, "api": "csp_Douban",
+                { "key": "spider_C", "name": "纯脚本", "type": 3,
                   "ext": "http://x.example.com/douban.json" }
               ]
             }
@@ -91,6 +92,25 @@ class SubscriptionParserTest {
 
         val result = (parser.parse(raw) as AppResult.Success).value
         assertEquals(2, result.entries.size)
+        assertEquals(1, result.skipped.size)
+    }
+
+    @Test
+    fun `TVBox 配置里的 py 脚本识别为 Python 源`() {
+        val raw = """
+            {
+              "sites": [
+                { "key": "py_A", "name": "Python源", "type": 3, "api": "https://a.example.com/spider.py", "ext": "./json" },
+                { "key": "py_B", "name": "相对路径", "type": 3, "api": "./spider.py" }
+              ]
+            }
+        """.trimIndent()
+
+        val result = (parser.parse(raw) as AppResult.Success).value
+        assertEquals(1, result.entries.size)
+        assertEquals(SourceType.PYTHON, result.entries[0].type)
+        assertEquals("https://a.example.com/spider.py", result.entries[0].api)
+        assertEquals("./json", result.entries[0].ext)
         assertEquals(1, result.skipped.size)
     }
 

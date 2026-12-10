@@ -21,6 +21,7 @@ import com.verastream.core.model.SourceType
 import com.verastream.core.model.VodDetail
 import com.verastream.core.model.VodPage
 import com.verastream.core.network.HttpEngine
+import com.verastream.data.source.jar.JarPlayback
 import com.verastream.data.source.jar.JarSourceClient
 import com.verastream.data.source.maccms.MacCmsClient
 import com.verastream.data.source.maccms.MacCmsPage
@@ -30,6 +31,7 @@ import com.verastream.data.source.maccms.PlayPageResolver
 import com.verastream.data.source.maccms.cleanDescription
 import com.verastream.data.source.maccms.toSummary
 import com.verastream.data.source.maccms.toVodPage
+import com.verastream.data.source.py.PySourceClient
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.coroutineScope
@@ -59,6 +61,7 @@ class VodRepository @Inject constructor(
     private val categoryDao: CategoryDao,
     private val client: MacCmsClient,
     private val jarClient: JarSourceClient,
+    private val pyClient: PySourceClient,
     private val http: HttpEngine,
     private val sourceRepository: SourceRepository,
     private val settingsRepository: SettingsRepository,
@@ -243,10 +246,10 @@ class VodRepository @Inject constructor(
     suspend fun detail(sourceId: Long, vodId: String): AppResult<VodDetail> = withContext(dispatchers.io) {
         val source = sourceDao.getById(sourceId)?.toModel()
             ?: return@withContext AppResult.Failure(DataError.Unknown("源不存在"))
-        val result = if (source.type == SourceType.JAR) {
-            jarClient.detailContent(source, vodId)
-        } else {
-            client.fetch(
+        val result = when (source.type) {
+            SourceType.PYTHON -> pyClient.detailContent(source, vodId)
+            SourceType.JAR -> jarClient.detailContent(source, vodId)
+            else -> client.fetch(
                 source = source,
                 url = MacCmsUrl.detail(source.apiUrl, vodId),
                 settings = settingsRepository.current(),
@@ -328,8 +331,12 @@ class VodRepository @Inject constructor(
         val episode = line.episodes.getOrNull(episodeIndex) ?: return AppResult.Success(detail)
 
         // 爬虫源先让爬虫解析：即使是直链，也常常需要它返回的 Referer / User-Agent 才能拉流
-        if (source != null && source.type == SourceType.JAR) {
-            val playback = (jarClient.playback(source, line.name, episode.url) as? AppResult.Success)?.value
+        if (source != null && source.type != SourceType.CMS) {
+            val result = when (source.type) {
+                SourceType.PYTHON -> pyClient.playback(source, line.name, episode.url)
+                else -> jarClient.playback(source, line.name, episode.url)
+            }
+            val playback = (result as? AppResult.Success<JarPlayback?>)?.value
             if (playback != null && playback.url.isNotBlank()) {
                 return AppResult.Success(
                     detail.replacingEpisode(lineIndex, episodeIndex, playback.url, playback.headers),
@@ -427,12 +434,12 @@ class VodRepository @Inject constructor(
         }
     }
 
-    /** 分类树：CMS 源取 `ac=list`，JAR 爬虫源取 `homeContent` 里的 `class`。 */
+    /** 分类树：CMS 源取 `ac=list`，爬虫源取 `homeContent` 里的 `class`。 */
     private suspend fun fetchCategories(source: Source, settings: AppSettings): AppResult<MacCmsPage> =
-        if (source.type == SourceType.JAR) {
-            jarClient.homeContent(source)
-        } else {
-            client.fetch(source, MacCmsUrl.classes(source.apiUrl), settings)
+        when (source.type) {
+            SourceType.JAR -> jarClient.homeContent(source)
+            SourceType.PYTHON -> pyClient.homeContent(source)
+            else -> client.fetch(source, MacCmsUrl.classes(source.apiUrl), settings)
         }
 
     private suspend fun fetchListPage(
@@ -445,11 +452,20 @@ class VodRepository @Inject constructor(
         order: String? = null,
     ): AppResult<MacCmsPage> {
         // 爬虫源没有苹果CMS 的筛选参数，首页走 homeContent，分类页走 categoryContent
-        if (source.type == SourceType.JAR) {
-            return when {
-                typeId.isNullOrBlank() -> jarClient.homeContent(source)
-                else -> jarClient.categoryContent(source, typeId, page)
+        when (source.type) {
+            SourceType.JAR -> return if (typeId.isNullOrBlank()) {
+                jarClient.homeContent(source)
+            } else {
+                jarClient.categoryContent(source, typeId, page)
             }
+
+            SourceType.PYTHON -> return if (typeId.isNullOrBlank()) {
+                pyClient.homeContent(source)
+            } else {
+                pyClient.categoryContent(source, typeId, page)
+            }
+
+            else -> Unit
         }
         val primary = client.fetch(
             source = source,
@@ -471,8 +487,10 @@ class VodRepository @Inject constructor(
         keyword: String,
         page: Int,
     ): AppResult<MacCmsPage> {
-        if (source.type == SourceType.JAR) {
-            return jarClient.searchContent(source, keyword, page)
+        when (source.type) {
+            SourceType.JAR -> return jarClient.searchContent(source, keyword, page)
+            SourceType.PYTHON -> return pyClient.searchContent(source, keyword, page)
+            else -> Unit
         }
         val primary = client.fetch(
             source = source,
