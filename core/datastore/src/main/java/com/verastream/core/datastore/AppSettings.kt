@@ -20,10 +20,17 @@ data class AppSettings(
     val useExternalPlayer: Boolean = false,
     /** 默认海报尺寸档位（SMALL / MEDIUM / LARGE）；站点自己设置过尺寸时优先用站点的。 */
     val defaultPosterSize: String = "SMALL",
+    /** 首页显示模式：AGGREGATE 为多源聚合（每源一行），SINGLE 为只显示一个源。 */
+    val homeMode: String = HOME_MODE_AGGREGATE,
+    /** 单源首页当前选中的源 id；0 表示还没选过，取第一个启用的源。 */
+    val singleHomeSourceId: Long = 0L,
 ) {
     companion object {
         const val DEFAULT_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+
+        const val HOME_MODE_AGGREGATE = "AGGREGATE"
+        const val HOME_MODE_SINGLE = "SINGLE"
     }
 }

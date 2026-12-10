@@ -61,6 +61,20 @@ fun HomeScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
+    // 设置里切到「单源首页」时整页换成单源页面，两个页面各自独立、互不影响
+    if (state.singleMode) {
+        SingleHomeScreen(
+            state = state,
+            viewModel = viewModel,
+            onOpenDetail = onOpenDetail,
+            onOpenSearch = onOpenSearch,
+            onOpenSources = onOpenSources,
+            onOpenSettings = onOpenSettings,
+            onOpenLibrary = onOpenLibrary,
+        )
+        return
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -122,8 +136,9 @@ fun HomeScreen(
     }
 }
 
+/** 聚合首页与单源首页共用的"还没有源"引导。 */
 @Composable
-private fun EmptySources(onOpenSources: () -> Unit) {
+internal fun EmptySources(onOpenSources: () -> Unit) {
     Column(
         modifier = Modifier.fillMaxSize().padding(32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
@@ -144,7 +159,8 @@ private fun EmptySources(onOpenSources: () -> Unit) {
 }
 
 @Composable
-private fun SourceSection(    feed: SourceFeed,
+private fun SourceSection(
+    feed: SourceFeed,
     onOpenDetail: (Long, String) -> Unit,
     onOpenBrowse: (Long, String) -> Unit,
     onRetry: () -> Unit,

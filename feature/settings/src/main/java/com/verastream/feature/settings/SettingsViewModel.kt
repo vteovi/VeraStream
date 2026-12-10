@@ -45,6 +45,11 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { settingsRepository.setDefaultPosterSize(sizeName) }
     }
 
+    /** 首页显示模式：聚合（每个源一行）/ 单源（只显示一个源）。 */
+    fun setHomeMode(mode: String) {
+        viewModelScope.launch { settingsRepository.setHomeMode(mode) }
+    }
+
     fun setExternalPlayer(packageName: String) {
         viewModelScope.launch { settingsRepository.setExternalPlayer(packageName) }
     }

@@ -47,6 +47,10 @@ class SettingsRepository @Inject constructor(
         val externalPlayer = stringPreferencesKey("external_player_package")
         val useExternalPlayer = booleanPreferencesKey("use_external_player")
         val defaultPosterSize = stringPreferencesKey("default_poster_size")
+        /** 首页显示模式：AGGREGATE（聚合）/ SINGLE（单源）。 */
+        val homeMode = stringPreferencesKey("home_mode")
+        /** 单源首页选中的源 id。 */
+        val singleHomeSourceId = longPreferencesKey("home_single_source_id")
         /** 旧版本的全局海报尺寸，升级后作为默认海报尺寸的初值。 */
         val legacyPosterSize = stringPreferencesKey("poster_size")
     }
@@ -76,6 +80,8 @@ class SettingsRepository @Inject constructor(
                 defaultPosterSize = prefs[Keys.defaultPosterSize]
                     ?: prefs[Keys.legacyPosterSize]
                     ?: defaults.defaultPosterSize,
+                homeMode = prefs[Keys.homeMode] ?: defaults.homeMode,
+                singleHomeSourceId = prefs[Keys.singleHomeSourceId] ?: defaults.singleHomeSourceId,
             )
         }
 
@@ -108,6 +114,12 @@ class SettingsRepository @Inject constructor(
 
     /** 默认海报尺寸：站点没有单独设置过尺寸时用它。 */
     suspend fun setDefaultPosterSize(value: String) = edit { it[Keys.defaultPosterSize] = value }
+
+    /** 首页显示模式：聚合（多源各一行）/ 单源（只显示一个源）。 */
+    suspend fun setHomeMode(value: String) = edit { it[Keys.homeMode] = value }
+
+    /** 记住单源首页当前选中的源。 */
+    suspend fun setSingleHomeSourceId(sourceId: Long) = edit { it[Keys.singleHomeSourceId] = sourceId }
 
     /** 每个源自己的海报尺寸，按源独立记忆；没设置过返回 null，由调用方回落到默认尺寸。 */
     fun posterSize(sourceId: Long): Flow<String?> = context.settingsDataStore.data

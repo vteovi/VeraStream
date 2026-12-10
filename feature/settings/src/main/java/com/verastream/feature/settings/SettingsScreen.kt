@@ -47,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.verastream.core.datastore.AppSettings
 import com.verastream.core.model.AccentPalette
 import com.verastream.core.model.DarkMode
 import com.verastream.core.ui.component.PosterSizeSpec
@@ -154,6 +155,33 @@ fun SettingsScreen(
                             )
                         }
                     }
+                }
+            }
+            item {
+                Column {
+                    Text(
+                        text = "首页显示模式",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = settings.homeMode != AppSettings.HOME_MODE_SINGLE,
+                            onClick = { viewModel.setHomeMode(AppSettings.HOME_MODE_AGGREGATE) },
+                            label = { Text("聚合首页") },
+                        )
+                        FilterChip(
+                            selected = settings.homeMode == AppSettings.HOME_MODE_SINGLE,
+                            onClick = { viewModel.setHomeMode(AppSettings.HOME_MODE_SINGLE) },
+                            label = { Text("单源首页") },
+                        )
+                    }
+                    Text(
+                        text = "单源首页只在顶部显示一个视频源，推荐页和分类标签都来自该源，" +
+                            "可以在首页标题处切换源。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
 
