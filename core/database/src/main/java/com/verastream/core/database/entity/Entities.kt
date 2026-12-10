@@ -7,7 +7,7 @@ import androidx.room.PrimaryKey
 
 @Entity(
     tableName = "sources",
-    indices = [Index(value = ["api_url"], unique = true)],
+    indices = [Index(value = ["api_url"])],
 )
 data class SourceEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
@@ -21,6 +21,9 @@ data class SourceEntity(
     @ColumnInfo(name = "last_checked_at") val lastCheckedAt: Long? = null,
     @ColumnInfo(name = "fail_count") val failCount: Int = 0,
     @ColumnInfo(name = "created_at") val createdAt: Long = 0L,
+    @ColumnInfo(name = "type") val type: String = "CMS",
+    @ColumnInfo(name = "jar_url") val jarUrl: String? = null,
+    @ColumnInfo(name = "ext") val ext: String? = null,
 )
 
 @Entity(

@@ -61,6 +61,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.verastream.core.model.Source
 import com.verastream.core.model.SourceHealth
+import com.verastream.core.model.SourceType
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -279,7 +280,7 @@ private fun SourceCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = source.apiUrl,
+                    text = if (source.type == SourceType.JAR) "爬虫 · ${source.apiUrl}" else source.apiUrl,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

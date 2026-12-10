@@ -21,7 +21,9 @@ object DatabaseModule {
     @Provides
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): VeraDatabase =
-        Room.databaseBuilder(context, VeraDatabase::class.java, VeraDatabase.NAME).build()
+        Room.databaseBuilder(context, VeraDatabase::class.java, VeraDatabase.NAME)
+            .addMigrations(VeraDatabase.MIGRATION_1_2)
+            .build()
 
     @Provides
     fun provideSourceDao(db: VeraDatabase): SourceDao = db.sourceDao()

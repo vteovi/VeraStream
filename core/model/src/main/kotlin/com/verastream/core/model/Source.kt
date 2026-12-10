@@ -1,9 +1,23 @@
 package com.verastream.core.model
 
 /**
- * 一个用户添加的苹果CMS 接口源。
+ * 源的类型。
  *
- * @param apiUrl 苹果CMS 接口地址，允许带或不带 `?ac=` 参数，由协议层自行拼接
+ * - [CMS] 苹果CMS 采集接口，`apiUrl` 就是 `api.php/provide/vod` 这类地址；
+ * - [JAR] TVBox 的 Java 爬虫源（`type: 3`，`api` 形如 `csp_Xxx`），
+ *   需要配合 `jarUrl` 下载并加载爬虫 jar，`ext` 是站点配置参数。
+ */
+enum class SourceType {
+    CMS,
+    JAR,
+}
+
+/**
+ * 一个用户添加的源。
+ *
+ * @param apiUrl CMS 源为苹果CMS 接口地址（可带或不带 `?ac=`），JAR 源为 `csp_Xxx` 形式的爬虫类名
+ * @param jarUrl JAR 源的爬虫包地址，可能带 `;md5;xxxx` 校验段
+ * @param ext JAR 源的站点配置，对象会被序列化成 JSON 字符串
  * @param subscriptionName 来源订阅名，手工添加时为 null
  */
 data class Source(
@@ -17,6 +31,9 @@ data class Source(
     val latencyMs: Long? = null,
     val lastCheckedAt: Long? = null,
     val failCount: Int = 0,
+    val type: SourceType = SourceType.CMS,
+    val jarUrl: String? = null,
+    val ext: String? = null,
 )
 
 enum class SourceHealth {

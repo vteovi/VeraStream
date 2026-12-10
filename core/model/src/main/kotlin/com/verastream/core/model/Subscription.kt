@@ -5,6 +5,9 @@ data class SubscriptionEntry(
     val name: String,
     val api: String,
     val enabled: Boolean = true,
+    val type: SourceType = SourceType.CMS,
+    val jarUrl: String? = null,
+    val ext: String? = null,
 )
 
 /**

@@ -17,9 +17,11 @@ import com.verastream.core.model.PlayLine
 import com.verastream.core.model.PlaybackTarget
 import com.verastream.core.model.SearchGroup
 import com.verastream.core.model.Source
+import com.verastream.core.model.SourceType
 import com.verastream.core.model.VodDetail
 import com.verastream.core.model.VodPage
 import com.verastream.core.network.HttpEngine
+import com.verastream.data.source.jar.JarSourceClient
 import com.verastream.data.source.maccms.MacCmsClient
 import com.verastream.data.source.maccms.MacCmsPage
 import com.verastream.data.source.maccms.MacCmsPlayUrlParser
@@ -56,6 +58,7 @@ class VodRepository @Inject constructor(
     private val sourceDao: SourceDao,
     private val categoryDao: CategoryDao,
     private val client: MacCmsClient,
+    private val jarClient: JarSourceClient,
     private val http: HttpEngine,
     private val sourceRepository: SourceRepository,
     private val settingsRepository: SettingsRepository,
@@ -178,7 +181,7 @@ class VodRepository @Inject constructor(
 
             val source = sourceDao.getById(sourceId)?.toModel()
                 ?: return@withContext AppResult.Failure(DataError.Unknown("源不存在"))
-            val result = client.fetch(source, MacCmsUrl.classes(source.apiUrl), settingsRepository.current())
+            val result = fetchCategories(source, settingsRepository.current())
             when (result) {
                 is AppResult.Success -> {
                     val now = System.currentTimeMillis()
@@ -234,11 +237,15 @@ class VodRepository @Inject constructor(
     suspend fun detail(sourceId: Long, vodId: String): AppResult<VodDetail> = withContext(dispatchers.io) {
         val source = sourceDao.getById(sourceId)?.toModel()
             ?: return@withContext AppResult.Failure(DataError.Unknown("源不存在"))
-        val result = client.fetch(
-            source = source,
-            url = MacCmsUrl.detail(source.apiUrl, vodId),
-            settings = settingsRepository.current(),
-        )
+        val result = if (source.type == SourceType.JAR) {
+            jarClient.detailContent(source, vodId)
+        } else {
+            client.fetch(
+                source = source,
+                url = MacCmsUrl.detail(source.apiUrl, vodId),
+                settings = settingsRepository.current(),
+            )
+        }
         when (result) {
             is AppResult.Success -> {
                 val vod = result.value.vods.firstOrNull()
@@ -288,8 +295,11 @@ class VodRepository @Inject constructor(
         val lineIndex = target.lineIndex.coerceIn(0, detail.lines.lastIndex)
         val episodes = detail.lines[lineIndex].episodes
         val episodeIndex = if (episodes.isEmpty()) 0 else target.episodeIndex.coerceIn(0, episodes.lastIndex)
+        val source = withContext(dispatchers.io) {
+            sourceDao.getById(detail.summary.sourceId)?.toModel()
+        }
         // 有的线路给的是网页播放页，先换成页面里的真实媒体地址再交给播放器
-        return when (val playable = resolvePlayPage(detail, lineIndex, episodeIndex)) {
+        return when (val playable = resolvePlayPage(detail, lineIndex, episodeIndex, source)) {
             is AppResult.Success ->
                 AppResult.Success(ResolvedPlayback(playable.value, lineIndex, episodeIndex))
 
@@ -306,10 +316,19 @@ class VodRepository @Inject constructor(
         detail: VodDetail,
         lineIndex: Int,
         episodeIndex: Int,
+        source: Source?,
     ): AppResult<VodDetail> {
         val line = detail.lines.getOrNull(lineIndex) ?: return AppResult.Success(detail)
         val episode = line.episodes.getOrNull(episodeIndex) ?: return AppResult.Success(detail)
         if (PlayPageResolver.isDirectMedia(episode.url)) return AppResult.Success(detail)
+
+        // 爬虫源的播放地址由爬虫自己解析（playerContent），比抓网页更准
+        if (source != null && source.type == SourceType.JAR) {
+            val resolved = (jarClient.playbackUrl(source, line.name, episode.url) as? AppResult.Success)?.value
+            if (!resolved.isNullOrBlank() && resolved != episode.url) {
+                return AppResult.Success(detail.replacingEpisode(lineIndex, episodeIndex, resolved))
+            }
+        }
 
         val settings = settingsRepository.current()
         val headers = buildMap {
@@ -398,6 +417,14 @@ class VodRepository @Inject constructor(
         }
     }
 
+    /** 分类树：CMS 源取 `ac=list`，JAR 爬虫源取 `homeContent` 里的 `class`。 */
+    private suspend fun fetchCategories(source: Source, settings: AppSettings): AppResult<MacCmsPage> =
+        if (source.type == SourceType.JAR) {
+            jarClient.homeContent(source)
+        } else {
+            client.fetch(source, MacCmsUrl.classes(source.apiUrl), settings)
+        }
+
     private suspend fun fetchListPage(
         source: Source,
         settings: AppSettings,
@@ -407,6 +434,13 @@ class VodRepository @Inject constructor(
         area: String? = null,
         order: String? = null,
     ): AppResult<MacCmsPage> {
+        // 爬虫源没有苹果CMS 的筛选参数，首页走 homeContent，分类页走 categoryContent
+        if (source.type == SourceType.JAR) {
+            return when {
+                typeId.isNullOrBlank() -> jarClient.homeContent(source)
+                else -> jarClient.categoryContent(source, typeId, page)
+            }
+        }
         val primary = client.fetch(
             source = source,
             url = MacCmsUrl.list(source.apiUrl, typeId, page, year, area, order, detail = true),
@@ -427,6 +461,9 @@ class VodRepository @Inject constructor(
         keyword: String,
         page: Int,
     ): AppResult<MacCmsPage> {
+        if (source.type == SourceType.JAR) {
+            return jarClient.searchContent(source, keyword, page)
+        }
         val primary = client.fetch(
             source = source,
             url = MacCmsUrl.search(source.apiUrl, keyword, page, detail = true),
@@ -450,6 +487,16 @@ class VodRepository @Inject constructor(
         val error = (primary as AppResult.Failure).error
         if (error is DataError.Network || error is DataError.Timeout) return primary
         return fallback()
+    }
+
+    /** 把某一集的播放地址替换成解析后的真实地址。 */
+    private fun VodDetail.replacingEpisode(lineIndex: Int, episodeIndex: Int, url: String): VodDetail {
+        val line = lines[lineIndex]
+        val episodes = line.episodes.toMutableList()
+        episodes[episodeIndex] = episodes[episodeIndex].copy(url = url)
+        val newLines = lines.toMutableList()
+        newLines[lineIndex] = line.copy(episodes = episodes)
+        return copy(lines = newLines)
     }
 
     private companion object {

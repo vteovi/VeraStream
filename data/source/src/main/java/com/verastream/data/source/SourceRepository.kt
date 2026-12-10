@@ -12,8 +12,10 @@ import com.verastream.core.datastore.SettingsRepository
 import com.verastream.core.model.DataError
 import com.verastream.core.model.Source
 import com.verastream.core.model.SourceHealth
+import com.verastream.core.model.SourceType
 import com.verastream.core.model.SubscriptionEntry
 import com.verastream.core.model.SubscriptionParseResult
+import com.verastream.data.source.jar.JarSourceClient
 import com.verastream.data.source.maccms.MacCmsClient
 import com.verastream.data.source.maccms.MacCmsUrl
 import java.util.concurrent.atomic.AtomicInteger
@@ -32,6 +34,7 @@ class SourceRepository @Inject constructor(
     private val sourceDao: SourceDao,
     private val categoryDao: CategoryDao,
     private val client: MacCmsClient,
+    private val jarClient: JarSourceClient,
     private val settingsRepository: SettingsRepository,
     private val subscriptionParser: SubscriptionParser,
     private val dispatchers: AppDispatchers,
@@ -54,7 +57,7 @@ class SourceRepository @Inject constructor(
             normalized.isBlank() || !(normalized.startsWith("http://") || normalized.startsWith("https://")) ->
                 AppResult.Failure(DataError.Parse("接口地址需要以 http:// 或 https:// 开头"))
 
-            sourceDao.getByApiUrl(normalized) != null ->
+            sourceDao.getByKey(SourceType.CMS.name, normalized, null) != null ->
                 AppResult.Failure(DataError.Parse("该接口已经添加过了"))
 
             else -> {
@@ -78,9 +81,9 @@ class SourceRepository @Inject constructor(
 
     suspend fun updateSource(source: Source, newApiUrl: String = source.apiUrl): AppResult<Source> =
         withContext(dispatchers.io) {
-            val normalized = normalizeApiUrl(newApiUrl)
+            val normalized = if (source.type == SourceType.JAR) newApiUrl.trim() else normalizeApiUrl(newApiUrl)
             if (normalized.isBlank()) return@withContext AppResult.Failure(DataError.Parse("接口地址不能为空"))
-            val conflict = sourceDao.getByApiUrl(normalized)
+            val conflict = sourceDao.getByKey(source.type.name, normalized, source.jarUrl)
             if (conflict != null && conflict.id != source.id) {
                 return@withContext AppResult.Failure(DataError.Parse("该接口已经添加过了"))
             }
@@ -139,7 +142,11 @@ class SourceRepository @Inject constructor(
     suspend fun checkHealth(source: Source): Source = withContext(dispatchers.io) {
         val settings = settingsRepository.current()
         val startedAt = System.currentTimeMillis()
-        val result = client.fetch(source, MacCmsUrl.classes(source.apiUrl), settings)
+        val result = if (source.type == SourceType.JAR) {
+            jarClient.homeContent(source)
+        } else {
+            client.fetch(source, MacCmsUrl.classes(source.apiUrl), settings)
+        }
         val latency = System.currentTimeMillis() - startedAt
         val now = System.currentTimeMillis()
 
@@ -237,12 +244,18 @@ class SourceRepository @Inject constructor(
         val now = System.currentTimeMillis()
 
         entries.forEach { entry ->
-            val normalized = normalizeApiUrl(entry.api)
+            // 爬虫源的 api 是 `csp_Xxx` 类名，不能按接口地址规则补斜杠
+            val normalized = if (entry.type == SourceType.JAR) entry.api.trim() else normalizeApiUrl(entry.api)
             if (normalized.isBlank()) {
                 skipped += SubscriptionParseResult.SkippedEntry(entry.name, "接口地址为空")
                 return@forEach
             }
-            val existing = sourceDao.getByApiUrl(normalized)
+            val jarUrl = entry.jarUrl?.trim()?.takeIf { it.isNotEmpty() }
+            val existing = if (entry.type == SourceType.JAR) {
+                sourceDao.getByKey(entry.type.name, normalized, jarUrl)
+            } else {
+                sourceDao.getByKey(entry.type.name, normalized, null)
+            }
             if (existing == null) {
                 sourceDao.insert(
                     SourceEntity(
@@ -251,6 +264,9 @@ class SourceRepository @Inject constructor(
                         enabled = entry.enabled,
                         subscriptionName = subscriptionName,
                         createdAt = now,
+                        type = entry.type.name,
+                        jarUrl = jarUrl,
+                        ext = entry.ext?.takeIf { it.isNotBlank() },
                     ),
                 )
                 added++

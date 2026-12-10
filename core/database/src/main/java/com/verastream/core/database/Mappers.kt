@@ -9,6 +9,7 @@ import com.verastream.core.model.Category
 import com.verastream.core.model.Favorite
 import com.verastream.core.model.Source
 import com.verastream.core.model.SourceHealth
+import com.verastream.core.model.SourceType
 import com.verastream.core.model.WatchHistoryEntry
 
 fun SourceEntity.toModel(): Source = Source(
@@ -22,6 +23,9 @@ fun SourceEntity.toModel(): Source = Source(
     latencyMs = latencyMs,
     lastCheckedAt = lastCheckedAt,
     failCount = failCount,
+    type = runCatching { SourceType.valueOf(type) }.getOrDefault(SourceType.CMS),
+    jarUrl = jarUrl,
+    ext = ext,
 )
 
 fun Source.toEntity(createdAt: Long = 0L): SourceEntity = SourceEntity(
@@ -36,6 +40,9 @@ fun Source.toEntity(createdAt: Long = 0L): SourceEntity = SourceEntity(
     lastCheckedAt = lastCheckedAt,
     failCount = failCount,
     createdAt = createdAt,
+    type = type.name,
+    jarUrl = jarUrl,
+    ext = ext,
 )
 
 fun CategoryEntity.toModel(): Category = Category(

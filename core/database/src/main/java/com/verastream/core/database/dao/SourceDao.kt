@@ -26,6 +26,10 @@ interface SourceDao {
     @Query("SELECT * FROM sources WHERE api_url = :apiUrl LIMIT 1")
     suspend fun getByApiUrl(apiUrl: String): SourceEntity?
 
+    /** 同类型、同接口、同 jar 视为同一个源（不同 jar 可以共用 `csp_Xxx` 类名）。 */
+    @Query("SELECT * FROM sources WHERE type = :type AND api_url = :apiUrl AND IFNULL(jar_url, '') = IFNULL(:jarUrl, '') LIMIT 1")
+    suspend fun getByKey(type: String, apiUrl: String, jarUrl: String?): SourceEntity?
+
     @Query("SELECT COUNT(*) FROM sources")
     suspend fun count(): Int
 

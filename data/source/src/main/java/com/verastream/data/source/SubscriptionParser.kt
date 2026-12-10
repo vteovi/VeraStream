@@ -3,6 +3,7 @@ package com.verastream.data.source
 import com.verastream.core.common.AppResult
 import com.verastream.core.common.normalizeApiUrl
 import com.verastream.core.model.DataError
+import com.verastream.core.model.SourceType
 import com.verastream.core.model.SubscriptionEntry
 import com.verastream.core.model.SubscriptionParseResult
 import com.verastream.data.source.tvbox.TvBoxCrypto
@@ -88,22 +89,44 @@ class SubscriptionParser @Inject constructor() {
     private fun fromTvBox(root: JsonObject): SubscriptionParseResult {
         val entries = mutableListOf<SubscriptionEntry>()
         val skipped = mutableListOf<SubscriptionParseResult.SkippedEntry>()
+        // 很多配置把爬虫包放在根节点的 `spider`，站点里就不再写 jar
+        val rootJar = root.str("spider").orEmpty()
         (root["sites"] as? JsonArray)?.forEach { element ->
             val obj = element as? JsonObject ?: return@forEach
             val name = obj.str("name") ?: obj.str("key") ?: "未命名"
             val type = obj.int("type") ?: 0
-            val api = resolveApi(obj)
+            val api = obj.str("api").orEmpty()
+            val jar = obj.str("jar").orEmpty().ifBlank { rootJar }
+
+            // TVBox 的 Java 爬虫源：api 是 `csp_Xxx` 类名，jar 是爬虫包，ext 是站点参数
+            if (api.startsWith("csp_")) {
+                if (jar.isBlank()) {
+                    skipped += SubscriptionParseResult.SkippedEntry(name, "爬虫源没有配置 jar 地址")
+                } else {
+                    entries += SubscriptionEntry(
+                        name = name,
+                        api = api,
+                        enabled = true,
+                        type = SourceType.JAR,
+                        jarUrl = jar,
+                        ext = extText(obj["ext"]),
+                    )
+                }
+                return@forEach
+            }
+
+            val resolved = resolveApi(obj)
             when {
-                api == null ->
+                resolved == null ->
                     skipped += SubscriptionParseResult.SkippedEntry(
                         name,
                         if (type != 1) "spider/插件源，没有可直接使用的采集接口" else "该源没有可用接口地址",
                     )
 
-                !looksLikeMacCms(api) ->
+                !looksLikeMacCms(resolved) ->
                     skipped += SubscriptionParseResult.SkippedEntry(name, "不是苹果CMS 接口")
 
-                else -> entries += SubscriptionEntry(name = name, api = api, enabled = true)
+                else -> entries += SubscriptionEntry(name = name, api = resolved, enabled = true)
             }
         }
         return dedupe(SubscriptionParseResult(entries, skipped, collectSubscriptionUrls(root)))
@@ -180,10 +203,22 @@ class SubscriptionParser @Inject constructor() {
             (lower.contains(".php") && (lower.contains("api") || lower.contains("vod")))
     }
 
+    /** `ext` 可能是对象、数组或纯字符串，统一转成爬虫 init 需要的字符串。 */
+    private fun extText(element: JsonElement?): String? = when (element) {
+        null, is JsonNull -> null
+        is JsonPrimitive -> element.content.trim().ifEmpty { null }
+        else -> element.toString().takeIf { it.isNotBlank() }
+    }
+
     private fun dedupe(result: SubscriptionParseResult): SubscriptionParseResult {
         val seen = mutableSetOf<String>()
         val entries = result.entries.filter { entry ->
-            val key = normalizeApiUrl(entry.api)
+            // 爬虫源按「类名 + jar」去重，不同 jar 可以有同名的 csp_Xxx
+            val key = if (entry.type == SourceType.JAR) {
+                entry.api.trim() + "|" + entry.jarUrl.orEmpty().trim()
+            } else {
+                normalizeApiUrl(entry.api)
+            }
             if (key.isBlank() || !seen.add(key)) return@filter false
             true
         }
