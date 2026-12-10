@@ -10,7 +10,11 @@
       构建失败会回滚版本号，避免空跳。
     - 从 app/build.gradle.kts 读取 versionName 用于产物命名
     - 构建结束后清理残留的 java 进程（Gradle/Kotlin 守护进程）
-    - Release 产物复制为 VeraStream-<版本>-release.apk 放在项目根目录
+    - 产物复制为 VeraStream-<版本>-<edition>-<variant>.apk 放在项目根目录
+
+.PARAMETER Edition
+    构建哪个版本：full（完整版，含爬虫源，默认）/ lite（精简版，只有采集站）。
+    两个版本的 applicationId 不同，可以同时安装。
 
 .PARAMETER Install
     构建完成后通过 adb 覆盖安装到已连接设备（需开启 USB 调试）。
@@ -25,13 +29,15 @@
     .\build-apk.ps1
 
 .EXAMPLE
-    .\build-apk.ps1 -Install
+    .\build-apk.ps1 -Edition lite -Install
 
 .EXAMPLE
     .\build-apk.ps1 -Clean -Install
 #>
 [CmdletBinding()]
 param(
+    [ValidateSet('full', 'lite')]
+    [string]$Edition = 'full',
     [switch]$Install,
     [switch]$DebugApk,
     [switch]$Clean
@@ -109,14 +115,18 @@ if ($subject) { Write-Host "[ver  ] 依据最新 commit: $subject" -ForegroundCo
 
 # ---------- 构建 ----------
 $variant = if ($DebugApk) { 'debug' } else { 'release' }
+$variantTask = $variant.Substring(0, 1).ToUpper() + $variant.Substring(1)
+$editionTask = $Edition.Substring(0, 1).ToUpper() + $Edition.Substring(1)
 $tasks = @()
 if ($Clean) { $tasks += 'clean' }
-$tasks += ":app:assemble$($variant.Substring(0,1).ToUpper())$($variant.Substring(1))"
+# 有 flavor 维度后必须指定到具体变体：assembleRelease 会同时打 full/lite 两个包
+$tasks += ":app:assemble$editionTask$variantTask"
 
 Write-Host ""
-Write-Host "[build] 开始构建 VeraStream $version ($variant)" -ForegroundColor Cyan
+Write-Host "[build] 开始构建 VeraStream $version ($Edition $variant)" -ForegroundColor Cyan
 Write-Host "[build] gradlew $($tasks -join ' ')" -ForegroundColor DarkGray
 
+$buildStartedAt = Get-Date
 $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 & $gradlew @tasks --no-daemon --console=plain
 $exitCode = $LASTEXITCODE
@@ -132,12 +142,18 @@ if ($exitCode -ne 0) {
 }
 
 # ---------- 复制产物 ----------
-$apkPath = Join-Path $root "app\build\outputs\apk\$variant\app-$variant.apk"
+# 产物路径带 flavor 维度：app/build/outputs/apk/<edition>/<variant>/app-<edition>-<variant>.apk
+$apkPath = Join-Path $root "app\build\outputs\apk\$Edition\$variant\app-$Edition-$variant.apk"
 if (-not (Test-Path $apkPath)) {
     throw "构建成功但未找到产物：$apkPath"
 }
+# 防呆：产物比本次构建开始时间还旧，说明拿到的是上次的残留（比如输出路径改过），
+# 报错总比悄悄装上一个旧包好
+if ((Get-Item $apkPath).LastWriteTime -lt $buildStartedAt) {
+    throw "产物比本次构建还旧（$apkPath），像是旧残留。请先执行 .\build-apk.ps1 -Edition $Edition -Clean"
+}
 
-$targetApk = Join-Path $root ("VeraStream-{0}-{1}.apk" -f $version, $variant)
+$targetApk = Join-Path $root ("VeraStream-{0}-{1}-{2}.apk" -f $version, $Edition, $variant)
 Copy-Item $apkPath $targetApk -Force
 
 $sizeMb = [math]::Round((Get-Item $targetApk).Length / 1MB, 1)
