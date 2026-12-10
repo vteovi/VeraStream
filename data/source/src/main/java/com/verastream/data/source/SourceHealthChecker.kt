@@ -16,6 +16,8 @@ data class HealthCheckState(
     val running: Boolean = false,
     val done: Int = 0,
     val total: Int = 0,
+    /** 正在检测的源 id：界面据此在被检测那一行显示转圈，而不是原地干等。 */
+    val checking: Set<Long> = emptySet(),
     /** 上次检测完成的时间戳，0 表示还没检测过。 */
     val finishedAt: Long = 0L,
 )
@@ -40,11 +42,26 @@ class SourceHealthChecker @Inject constructor(
         _state.update { it.copy(running = true, done = 0) }
         scope.launch {
             runCatching {
-                sourceRepository.checkAll { done, total ->
-                    _state.update { it.copy(done = done, total = total) }
-                }
+                sourceRepository.checkAll(
+                    onProgress = { done, total ->
+                        _state.update { it.copy(done = done, total = total) }
+                    },
+                    onChecking = { id, checking ->
+                        _state.update { state ->
+                            state.copy(
+                                checking = if (checking) state.checking + id else state.checking - id,
+                            )
+                        }
+                    },
+                )
             }
-            _state.update { it.copy(running = false, finishedAt = System.currentTimeMillis()) }
+            _state.update {
+                it.copy(
+                    running = false,
+                    checking = emptySet(),
+                    finishedAt = System.currentTimeMillis(),
+                )
+            }
         }
     }
 }

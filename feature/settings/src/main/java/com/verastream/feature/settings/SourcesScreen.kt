@@ -28,6 +28,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -233,6 +234,7 @@ fun SourcesScreen(
                     items(state.sources, key = { it.id }) { source ->
                         SourceCard(
                             source = source,
+                            checking = state.checkingIds.contains(source.id),
                             onToggle = { enabled -> viewModel.setEnabled(source.id, enabled) },
                             onDelete = { viewModel.deleteSource(source.id) },
                             onCheck = { viewModel.checkOne(source) },
@@ -249,6 +251,7 @@ fun SourcesScreen(
 @Composable
 private fun SourceCard(
     source: Source,
+    checking: Boolean,
     onToggle: (Boolean) -> Unit,
     onDelete: () -> Unit,
     onCheck: () -> Unit,
@@ -288,17 +291,25 @@ private fun SourceCard(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = when (source.health) {
-                            SourceHealth.OK -> "可用"
-                            SourceHealth.DEGRADED -> "不稳定"
-                            SourceHealth.DEAD -> "不可用"
-                            SourceHealth.UNKNOWN -> "未检测"
+                        text = if (checking) {
+                            "检测中…"
+                        } else {
+                            when (source.health) {
+                                SourceHealth.OK -> "可用"
+                                SourceHealth.DEGRADED -> "不稳定"
+                                SourceHealth.DEAD -> "不可用"
+                                SourceHealth.UNKNOWN -> "未检测"
+                            }
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = when (source.health) {
-                            SourceHealth.OK -> MaterialTheme.colorScheme.secondary
-                            SourceHealth.UNKNOWN -> MaterialTheme.colorScheme.onSurfaceVariant
-                            else -> MaterialTheme.colorScheme.error
+                        color = if (checking) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            when (source.health) {
+                                SourceHealth.OK -> MaterialTheme.colorScheme.secondary
+                                SourceHealth.UNKNOWN -> MaterialTheme.colorScheme.onSurfaceVariant
+                                else -> MaterialTheme.colorScheme.error
+                            }
                         },
                     )
                     source.latencyMs?.let { latency ->
@@ -317,13 +328,23 @@ private fun SourceCard(
                     }
                 }
             }
-            // 检测：用图标代替文字按钮
-            IconButton(onClick = onCheck, modifier = Modifier.size(36.dp)) {
-                Icon(
-                    imageVector = Icons.Filled.NetworkCheck,
-                    contentDescription = "检测",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            // 检测：用图标代替文字按钮；这一行正在被检测时换成转圈，进度一目了然
+            Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                if (checking) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    IconButton(onClick = onCheck, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            imageVector = Icons.Filled.NetworkCheck,
+                            contentDescription = "检测",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
             Switch(checked = source.enabled, onCheckedChange = onToggle)
             }

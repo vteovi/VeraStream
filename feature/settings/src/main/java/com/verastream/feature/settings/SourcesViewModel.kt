@@ -31,6 +31,8 @@ data class SourcesUiState(
     val checking: Boolean = false,
     val checkDone: Int = 0,
     val checkTotal: Int = 0,
+    /** 正在被检测的源 id：对应那一行显示转圈。 */
+    val checkingIds: Set<Long> = emptySet(),
     /** 上次检测完成时间，0 表示从未检测。 */
     val lastCheckAt: Long = 0L,
 )
@@ -64,17 +66,23 @@ class SourcesViewModel @Inject constructor(
         viewModelScope.launch {
             healthChecker.state.collect { check ->
                 val wasChecking = _uiState.value.checking
-                _uiState.update {
-                    it.copy(
+                _uiState.update { state ->
+                    val finishedMessage = if (wasChecking && !check.running) {
+                        // 结束后顺手报一下可用/不稳定/失效各多少，比只说一个总数有用
+                        val ok = state.sources.count { it.health == SourceHealth.OK }
+                        val unstable = state.sources.count { it.health == SourceHealth.DEGRADED }
+                        val dead = state.sources.count { it.health == SourceHealth.DEAD }
+                        "检测完成：可用 $ok · 不稳定 $unstable · 不可用 $dead"
+                    } else {
+                        state.message
+                    }
+                    state.copy(
                         checking = check.running,
+                        checkingIds = check.checking,
                         checkDone = check.done,
                         checkTotal = check.total,
                         lastCheckAt = check.finishedAt,
-                        message = if (wasChecking && !check.running) {
-                            "检测完成：${check.done}/${check.total} 个源已检测，结果已保存"
-                        } else {
-                            it.message
-                        },
+                        message = finishedMessage,
                     )
                 }
             }

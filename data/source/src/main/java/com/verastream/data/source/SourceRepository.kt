@@ -3,6 +3,7 @@ package com.verastream.data.source
 import com.verastream.core.common.AppDispatchers
 import com.verastream.core.common.AppResult
 import com.verastream.core.common.normalizeApiUrl
+import com.verastream.core.common.originOf
 import com.verastream.core.database.dao.CategoryDao
 import com.verastream.core.database.dao.SourceDao
 import com.verastream.core.database.entity.SourceEntity
@@ -186,11 +187,13 @@ class SourceRepository @Inject constructor(
 
     /**
      * 并发体检全部源，用于源管理页的"检测全部"。
-     * [onProgress] 在每完成一个源时回调（已完成数, 总数），供界面显示进度。
+     * [onProgress] 在每完成一个源时回调（已完成数, 总数），供界面显示进度；
+     * [onChecking] 在单个源开始/结束检测时回调，界面据此在被检测的那一行显示转圈。
      */
     suspend fun checkAll(
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
-    ): List<Source> = withContext(dispatchers.io) {
+        onChecking: (id: Long, checking: Boolean) -> Unit = { _, _ -> },
+    ): Unit = withContext(dispatchers.io) {
         val sources = sourceDao.getAll().map { it.toModel() }
         val total = sources.size
         val finished = AtomicInteger(0)
@@ -199,20 +202,39 @@ class SourceRepository @Inject constructor(
         // 并发太高会互相抢 CPU，单独限流
         val cmsSlots = Semaphore(CMS_CONCURRENCY)
         val jarSlots = Semaphore(JAR_CONCURRENCY)
+        // 同一个站点（同域名）的接口串行检测：并发打同一个站容易被限流，
+        // 结果是一批本来能用的源被判成失效；不同站点之间照常并发
         coroutineScope {
             sources
-                .map { source ->
+                .groupBy(::checkGroupKey)
+                .values
+                .map { group ->
                     async {
-                        // 不用 chunked 分批：一批里最慢的源会拖住后面整批，
-                        // 信号量是连续调度，空出槽位立刻补下一个源
-                        val slots = if (source.type == SourceType.JAR) jarSlots else cmsSlots
-                        slots.withPermit { checkHealth(source) }
-                            .also { onProgress(finished.incrementAndGet(), total) }
+                        group.forEach { source ->
+                            val slots = if (source.type == SourceType.JAR) jarSlots else cmsSlots
+                            onChecking(source.id, true)
+                            try {
+                                // 不用 chunked 分批：一批里最慢的源会拖住后面整批，
+                                // 信号量是连续调度，空出槽位立刻补下一个源
+                                slots.withPermit { checkHealth(source) }
+                            } finally {
+                                onChecking(source.id, false)
+                            }
+                            onProgress(finished.incrementAndGet(), total)
+                        }
                     }
                 }
                 .awaitAll()
         }
     }
+
+    /** 检测分组：采集站按域名归组（同一站点串行），爬虫源各自一组。 */
+    private fun checkGroupKey(source: Source): String =
+        if (source.type == SourceType.JAR) {
+            "jar:${source.id}"
+        } else {
+            originOf(source.apiUrl) ?: "api:${source.id}"
+        }
 
     /** 聚合请求的成败回写健康状态。 */
     suspend fun recordOutcome(source: Source, success: Boolean, latencyMs: Long? = null) =
