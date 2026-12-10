@@ -8,6 +8,7 @@ import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import com.verastream.data.source.jar.SpiderCrashGuard
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 import okhttp3.OkHttpClient
@@ -32,6 +33,8 @@ class VeraStreamApp : Application(), SingletonImageLoader.Factory {
         if (BuildConfig.DEBUG) {
             Timber.plant(Timber.DebugTree())
         }
+        // 第三方爬虫线程出错时不要把整个 App 带走
+        SpiderCrashGuard.install()
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =

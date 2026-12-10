@@ -149,7 +149,9 @@ class VodRepository @Inject constructor(
                 sourceRepository.recordOutcome(source, true, System.currentTimeMillis() - startedAt)
                 SourceFeed(
                     source = source,
-                    items = result.value.vods.take(limitPerSource).map { it.toSummary(source) },
+                    items = result.value.vods.distinctBy { it.vodId }
+                        .take(limitPerSource)
+                        .map { it.toSummary(source) },
                 )
             }
 
@@ -185,15 +187,19 @@ class VodRepository @Inject constructor(
             when (result) {
                 is AppResult.Success -> {
                     val now = System.currentTimeMillis()
-                    val entities = result.value.classes.mapIndexed { index, item ->
-                        Category(
-                            sourceId = sourceId,
-                            typeId = item.typeId,
-                            name = item.name,
-                            parentId = item.parentId,
-                            sortOrder = index,
-                        ).toEntity(now)
-                    }
+                    // 有的爬虫会返回重复的分类 id，界面标签与分页器用 id 当 key，重复会直接崩
+                    val entities = result.value.classes
+                        .filter { it.typeId.isNotBlank() }
+                        .distinctBy { it.typeId }
+                        .mapIndexed { index, item ->
+                            Category(
+                                sourceId = sourceId,
+                                typeId = item.typeId,
+                                name = item.name,
+                                parentId = item.parentId,
+                                sortOrder = index,
+                            ).toEntity(now)
+                        }
                     if (entities.isNotEmpty()) categoryDao.replaceForSource(sourceId, entities)
                     AppResult.Success(entities.map { it.toModel() })
                 }
@@ -395,7 +401,8 @@ class VodRepository @Inject constructor(
                                 sourceId = source.id,
                                 sourceName = source.name,
                                 health = source.health,
-                                hits = result.value.vods.map { it.toSummary(source) },
+                                hits = result.value.vods.distinctBy { it.vodId }
+                                    .map { it.toSummary(source) },
                                 page = result.value.page,
                                 pageCount = result.value.pageCount,
                             )

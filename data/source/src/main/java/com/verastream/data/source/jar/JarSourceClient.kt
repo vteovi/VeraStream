@@ -15,6 +15,7 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -93,8 +94,19 @@ class JarSourceClient @Inject constructor(
             is AppResult.Failure -> return@withContext AppResult.Failure(result.error)
             is AppResult.Success -> result.value
         }
-        val json = runCatching { block(spider) }
-            .getOrElse { return@withContext AppResult.Failure(DataError.Unknown(it.message ?: "爬虫执行出错")) }
+        val json = try {
+            SpiderCrashGuard.enter()
+            block(spider)
+        } catch (e: CancellationException) {
+            evict(spider)
+            throw e
+        } catch (t: Throwable) {
+            // 爬虫把实例搞坏了，下次重新 new 一个
+            evict(spider)
+            return@withContext AppResult.Failure(DataError.Unknown(t.message ?: "爬虫执行出错"))
+        } finally {
+            SpiderCrashGuard.exit()
+        }
         if (json.isNullOrBlank()) {
             AppResult.Failure(DataError.Empty("「${source.name}」没有返回内容"))
         } else {
@@ -118,10 +130,20 @@ class JarSourceClient @Inject constructor(
             val clazz = loader.loadClass("com.github.catvod.spider." + api.removePrefix("csp_"))
             val spider = clazz.getDeclaredConstructor().newInstance() as? Spider
                 ?: return AppResult.Failure(DataError.Parse("$api 不是 TVBox 爬虫类"))
-            spider.init(context, source.ext.orEmpty())
+            SpiderCrashGuard.enter()
+            try {
+                spider.init(context, source.ext.orEmpty())
+            } finally {
+                SpiderCrashGuard.exit()
+            }
             spiders[cacheKey] = spider
             AppResult.Success(spider)
         }.getOrElse { AppResult.Failure(DataError.Unknown("加载爬虫失败：${it.message.orEmpty()}")) }
+    }
+
+    /** 某个爬虫实例出错后不再复用，避免坏状态一直传染。 */
+    private fun evict(spider: Spider) {
+        spiders.entries.removeAll { it.value === spider }
     }
 
     private suspend fun loaderFor(source: Source): AppResult<DexClassLoader> {

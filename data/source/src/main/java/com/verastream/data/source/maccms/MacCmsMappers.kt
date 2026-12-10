@@ -17,7 +17,8 @@ internal fun MacCmsVod.toSummary(source: Source): VodSummary = VodSummary(
 )
 
 internal fun MacCmsPage.toVodPage(source: Source): VodPage = VodPage(
-    items = vods.map { it.toSummary(source) },
+    // 列表用 vodId 当 key，重复的条目会让 Compose 直接抛异常
+    items = vods.distinctBy { it.vodId }.map { it.toSummary(source) },
     page = page,
     pageCount = pageCount,
     total = total,
