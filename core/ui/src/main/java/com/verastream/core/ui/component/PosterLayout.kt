@@ -1,8 +1,10 @@
 package com.verastream.core.ui.component
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
@@ -58,6 +60,7 @@ enum class PosterSizeSpec(
  * [ratio] 是提前取好的宽高比：尽量一开始就按最终高度排版，
  * 否则卡片滚到眼前才变高，会把上面的内容不断往下推。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun WaterfallPosterCard(
     title: String,
@@ -66,6 +69,8 @@ fun WaterfallPosterCard(
     ratio: Float?,
     onRatioResolved: (Float) -> Unit,
     onClick: () -> Unit,
+    /** 长按回调：首页/分类页用来按片名聚合搜索。 */
+    onLongClick: (() -> Unit)? = null,
 ) {
     val painter = rememberAsyncImagePainter(model = posterUrl)
     val intrinsic = painter.intrinsicSize
@@ -79,7 +84,7 @@ fun WaterfallPosterCard(
         if (ratio == null && measured != null) onRatioResolved(measured)
     }
     val effective = ratio ?: measured ?: (2f / 3f)
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+    Column(Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()

@@ -55,6 +55,7 @@ fun VeraNavHost() {
                 onOpenDetail = { sourceId, vodId, title ->
                     navController.navigate(Routes.detail(sourceId, vodId, title))
                 },
+                onSearchVod = { name -> navController.navigate(Routes.search(keyword = name)) },
                 onOpenBrowse = { sourceId, name -> navController.navigate(Routes.browse(sourceId, name)) },
                 onOpenSearch = { navController.navigate(Routes.search()) },
                 onOpenSources = { navController.navigate(Routes.SOURCES) },
@@ -81,6 +82,7 @@ fun VeraNavHost() {
                 onOpenDetail = { sourceId, vodId, title ->
                     navController.navigate(Routes.detail(sourceId, vodId, title))
                 },
+                onSearchVod = { name -> navController.navigate(Routes.search(keyword = name)) },
             )
         }
 
@@ -152,6 +154,7 @@ fun VeraNavHost() {
                 onOpenDetail = { sourceId2, vodId, title ->
                     navController.navigate(Routes.detail(sourceId2, vodId, title))
                 },
+                onSearchVod = { name -> navController.navigate(Routes.search(keyword = name)) },
                 onOpenSearch = { navController.navigate(Routes.search(sourceId)) },
             )
         }

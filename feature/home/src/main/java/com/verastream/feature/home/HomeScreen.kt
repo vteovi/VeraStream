@@ -52,6 +52,8 @@ import com.verastream.data.source.SourceFeed
 @Composable
 fun HomeScreen(
     onOpenDetail: (sourceId: Long, vodId: String, title: String) -> Unit,
+    /** 长按海报：按片名去全站聚合搜索。 */
+    onSearchVod: (String) -> Unit,
     onOpenBrowse: (sourceId: Long, sourceName: String) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSources: () -> Unit,
@@ -66,7 +68,7 @@ fun HomeScreen(
         SingleHomeScreen(
             state = state,
             viewModel = viewModel,
-            onOpenDetail = onOpenDetail,
+            onOpenDetail = onOpenDetail, onSearchVod = onSearchVod,
             onOpenSearch = onOpenSearch,
             onOpenSources = onOpenSources,
             onOpenSettings = onOpenSettings,
@@ -125,7 +127,7 @@ fun HomeScreen(
                     items(state.feed, key = { it.source.id }) { feed ->
                         SourceSection(
                             feed = feed,
-                            onOpenDetail = onOpenDetail,
+                            onOpenDetail = onOpenDetail, onSearchVod = onSearchVod,
                             onOpenBrowse = onOpenBrowse,
                             onRetry = { viewModel.retrySource(feed.source.id) },
                         )
@@ -162,6 +164,7 @@ internal fun EmptySources(onOpenSources: () -> Unit) {
 private fun SourceSection(
     feed: SourceFeed,
     onOpenDetail: (Long, String, String) -> Unit,
+    onSearchVod: (String) -> Unit,
     onOpenBrowse: (Long, String) -> Unit,
     onRetry: () -> Unit,
 ) {
@@ -222,6 +225,7 @@ private fun SourceSection(
                         posterUrl = vod.pic,
                         cornerText = vod.remarks ?: vod.year,
                         onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
+                        onLongClick = { onSearchVod(vod.name) },
                     )
                 }
             }

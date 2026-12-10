@@ -103,6 +103,8 @@ fun SingleHomeScreen(
     state: HomeUiState,
     viewModel: HomeViewModel,
     onOpenDetail: (sourceId: Long, vodId: String, title: String) -> Unit,
+    /** 长按海报：按片名去全站聚合搜索。 */
+    onSearchVod: (String) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSources: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -213,7 +215,7 @@ fun SingleHomeScreen(
                     layout = layout,
                     posterSize = posterSize,
                     ratioCache = ratioCache,
-                    onOpenDetail = onOpenDetail,
+                    onOpenDetail = onOpenDetail, onSearchVod = onSearchVod,
                 )
             }
         }
@@ -229,6 +231,7 @@ private fun SingleSourceContent(
     posterSize: PosterSizeSpec,
     ratioCache: SnapshotStateMap<String, Float>,
     onOpenDetail: (Long, String, String) -> Unit,
+    onSearchVod: (String) -> Unit,
 ) {
     // 第一个标签固定是推荐，后面是该源的分类
     val tabs = remember(state.categories) {
@@ -279,7 +282,7 @@ private fun SingleSourceContent(
                     layout = layout,
                     posterSize = posterSize,
                     ratioCache = ratioCache,
-                    onOpenDetail = onOpenDetail,
+                    onOpenDetail = onOpenDetail, onSearchVod = onSearchVod,
                     onRetry = viewModel::retryRecommend,
                 )
             } else {
@@ -291,7 +294,7 @@ private fun SingleSourceContent(
                     ratioCache = ratioCache,
                     // 只有当前页参与续载
                     isActive = pagerState.currentPage == page,
-                    onOpenDetail = onOpenDetail,
+                    onOpenDetail = onOpenDetail, onSearchVod = onSearchVod,
                     onRetry = { viewModel.retryPane(tab.first) },
                     onLoadMore = { viewModel.loadMore(tab.first) },
                     onEnsureLoaded = { viewModel.ensurePaneLoaded(tab.first) },
@@ -309,6 +312,7 @@ private fun RecommendPage(
     posterSize: PosterSizeSpec,
     ratioCache: SnapshotStateMap<String, Float>,
     onOpenDetail: (Long, String, String) -> Unit,
+    onSearchVod: (String) -> Unit,
     onRetry: () -> Unit,
 ) {
     val gridState = rememberLazyGridState()
@@ -335,7 +339,7 @@ private fun RecommendPage(
             // 推荐页不翻页，没有加载更多
             showFooter = false,
             onLoadMore = {},
-            onOpenDetail = onOpenDetail,
+            onOpenDetail = onOpenDetail, onSearchVod = onSearchVod,
         )
     }
 }
@@ -350,6 +354,7 @@ private fun HomeCategoryPage(
     ratioCache: SnapshotStateMap<String, Float>,
     isActive: Boolean,
     onOpenDetail: (Long, String, String) -> Unit,
+    onSearchVod: (String) -> Unit,
     onRetry: () -> Unit,
     onLoadMore: () -> Unit,
     onEnsureLoaded: () -> Unit,
@@ -394,7 +399,7 @@ private fun HomeCategoryPage(
             staggeredState = staggeredState,
             showFooter = true,
             onLoadMore = onLoadMore,
-            onOpenDetail = onOpenDetail,
+            onOpenDetail = onOpenDetail, onSearchVod = onSearchVod,
         )
     }
 }
@@ -412,6 +417,7 @@ private fun VodGrid(
     showFooter: Boolean,
     onLoadMore: () -> Unit,
     onOpenDetail: (Long, String, String) -> Unit,
+    onSearchVod: (String) -> Unit,
 ) {
     val platformContext = LocalPlatformContext.current
 
@@ -463,6 +469,7 @@ private fun VodGrid(
                             width = null,
                             modifier = Modifier.fillMaxWidth(),
                             onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
+                            onLongClick = { onSearchVod(vod.name) },
                         )
                     }
                     if (showFooter) paneFooter(pane, onLoadMore)
@@ -487,6 +494,7 @@ private fun VodGrid(
                             modifier = Modifier.fillMaxWidth(),
                             aspectRatio = 16f / 10f,
                             onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
+                            onLongClick = { onSearchVod(vod.name) },
                         )
                     }
                     if (showFooter) paneFooter(pane, onLoadMore)
@@ -513,6 +521,7 @@ private fun VodGrid(
                                 if (key.isNotEmpty()) ratioCache[key] = resolved
                             },
                             onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
+                            onLongClick = { onSearchVod(vod.name) },
                         )
                     }
                     if (showFooter) {

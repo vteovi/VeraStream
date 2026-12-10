@@ -71,6 +71,8 @@ import com.verastream.core.ui.component.toDisplayText
 fun SearchScreen(
     onBack: () -> Unit,
     onOpenDetail: (sourceId: Long, vodId: String, title: String) -> Unit,
+    /** 长按海报：按片名去全站聚合搜索。 */
+    onSearchVod: (String) -> Unit,
     viewModel: SearchViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -165,7 +167,7 @@ fun SearchScreen(
                     posterSize = PosterSizeSpec.fromName(state.posterSize),
                     loadingMore = state.loadingMore,
                     hasMorePages = state.page < state.pageCount,
-                    onOpenDetail = onOpenDetail,
+                    onOpenDetail = onOpenDetail, onSearchVod = onSearchVod,
                     onLoadMore = viewModel::loadMore,
                 )
 
@@ -176,7 +178,7 @@ fun SearchScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     items(state.groups, key = { it.sourceId }) { group ->
-                        SearchGroupSection(group, onOpenDetail)
+                        SearchGroupSection(group, onOpenDetail, onSearchVod)
                     }
                     if (state.searching) {
                         item {
@@ -199,6 +201,7 @@ private fun ScopedSearchResults(
     loadingMore: Boolean,
     hasMorePages: Boolean,
     onOpenDetail: (Long, String, String) -> Unit,
+    onSearchVod: (String) -> Unit,
     onLoadMore: () -> Unit,
 ) {
     val error = group.error
@@ -256,6 +259,7 @@ private fun ScopedSearchResults(
                             width = null,
                             modifier = Modifier.fillMaxWidth(),
                             onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
+                            onLongClick = { onSearchVod(vod.name) },
                         )
                     }
                     scopedFooter(loadingMore, hasMorePages)
@@ -280,6 +284,7 @@ private fun ScopedSearchResults(
                             modifier = Modifier.fillMaxWidth(),
                             aspectRatio = 16f / 10f,
                             onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
+                            onLongClick = { onSearchVod(vod.name) },
                         )
                     }
                     scopedFooter(loadingMore, hasMorePages)
@@ -306,6 +311,7 @@ private fun ScopedSearchResults(
                                 if (key.isNotEmpty()) ratioCache[key] = resolved
                             },
                             onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
+                            onLongClick = { onSearchVod(vod.name) },
                         )
                     }
                     if (loadingMore) {
@@ -387,6 +393,7 @@ private fun SearchHistory(
 private fun SearchGroupSection(
     group: SearchGroup,
     onOpenDetail: (Long, String, String) -> Unit,
+    onSearchVod: (String) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
         Row(
@@ -426,6 +433,7 @@ private fun SearchGroupSection(
                         posterUrl = vod.pic,
                         subtitle = vod.remarks ?: vod.year,
                         onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
+                        onLongClick = { onSearchVod(vod.name) },
                     )
                 }
             }

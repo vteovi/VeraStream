@@ -92,6 +92,8 @@ fun BrowseScreen(
     title: String,
     onBack: () -> Unit,
     onOpenDetail: (sourceId: Long, vodId: String, title: String) -> Unit,
+    /** 长按海报：按片名去全站聚合搜索。 */
+    onSearchVod: (String) -> Unit,
     onOpenSearch: () -> Unit,
     viewModel: BrowseViewModel = hiltViewModel(),
 ) {
@@ -257,7 +259,7 @@ fun BrowseScreen(
                     ratioCache = ratioCache,
                     // 只有当前页参与续载，相邻页被 Pager 提前组合时不会乱翻页
                     isActive = pagerState.currentPage == page,
-                    onOpenDetail = onOpenDetail,
+                    onOpenDetail = onOpenDetail, onSearchVod = onSearchVod,
                     onRetry = { viewModel.retry(tab.first) },
                     onLoadMore = { viewModel.loadMore(tab.first) },
                     onEnsureLoaded = { viewModel.ensurePaneLoaded(tab.first) },
@@ -277,6 +279,7 @@ private fun CategoryPage(
     ratioCache: SnapshotStateMap<String, Float>,
     isActive: Boolean,
     onOpenDetail: (Long, String, String) -> Unit,
+    onSearchVod: (String) -> Unit,
     onRetry: () -> Unit,
     onLoadMore: () -> Unit,
     onEnsureLoaded: () -> Unit,
@@ -377,6 +380,7 @@ private fun CategoryPage(
                                 width = null,
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
+                                onLongClick = { onSearchVod(vod.name) },
                             )
                         }
                         gridFooter(pane, onLoadMore)
@@ -401,6 +405,7 @@ private fun CategoryPage(
                                 modifier = Modifier.fillMaxWidth(),
                                 aspectRatio = 16f / 10f,
                                 onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
+                                onLongClick = { onSearchVod(vod.name) },
                             )
                         }
                         gridFooter(pane, onLoadMore)
@@ -430,6 +435,7 @@ private fun CategoryPage(
                                     if (key.isNotEmpty()) ratioCache[key] = resolved
                                 },
                                 onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
+                                onLongClick = { onSearchVod(vod.name) },
                             )
                         }
                         if (pane.loadingMore) {
