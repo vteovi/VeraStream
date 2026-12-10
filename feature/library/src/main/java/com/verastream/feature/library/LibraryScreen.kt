@@ -70,7 +70,7 @@ private sealed interface PendingRemoval {
 @Composable
 fun LibraryScreen(
     onBack: () -> Unit,
-    onOpenDetail: (sourceId: Long, vodId: String) -> Unit,
+    onOpenDetail: (sourceId: Long, vodId: String, title: String) -> Unit,
     viewModel: LibraryViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -149,7 +149,7 @@ fun LibraryScreen(
                         items(state.favorites, key = { "${it.sourceId}-${it.vodId}" }) { favorite ->
                             FavoriteCell(
                                 favorite = favorite,
-                                onClick = { onOpenDetail(favorite.sourceId, favorite.vodId) },
+                                onClick = { onOpenDetail(favorite.sourceId, favorite.vodId, favorite.vodName) },
                                 onLongClick = {
                                     pendingRemoval = PendingRemoval.Favorite(
                                         sourceId = favorite.sourceId,
@@ -175,7 +175,7 @@ fun LibraryScreen(
                         items(state.history, key = { "${it.sourceId}-${it.vodId}" }) { entry ->
                             HistoryCell(
                                 entry = entry,
-                                onClick = { onOpenDetail(entry.sourceId, entry.vodId) },
+                                onClick = { onOpenDetail(entry.sourceId, entry.vodId, entry.vodName) },
                                 onLongClick = {
                                     pendingRemoval = PendingRemoval.History(
                                         sourceId = entry.sourceId,

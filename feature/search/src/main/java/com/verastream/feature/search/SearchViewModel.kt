@@ -52,8 +52,14 @@ class SearchViewModel @Inject constructor(
     private val scopedSourceId: Long? =
         savedStateHandle.get<Long>("sourceId")?.takeIf { it > 0L }
 
+    /** 详情页兜底跳转时带过来的关键词，非空则进页面直接开搜。 */
+    private val initialKeyword: String = savedStateHandle.get<String>("keyword").orEmpty()
+
     private val _uiState = MutableStateFlow(
-        SearchUiState(scopedToSource = scopedSourceId != null),
+        SearchUiState(
+            query = initialKeyword,
+            scopedToSource = scopedSourceId != null,
+        ),
     )
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
 
@@ -84,6 +90,8 @@ class SearchViewModel @Inject constructor(
                 }
             }
         }
+        // 从详情页兜底跳过来时直接开搜，不用用户再点一次
+        if (initialKeyword.isNotBlank()) submit()
     }
 
     /** 只更新输入框内容，不发起搜索（避免打字过程频繁请求）。 */

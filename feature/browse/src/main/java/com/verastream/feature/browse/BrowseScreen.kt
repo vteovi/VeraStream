@@ -91,7 +91,7 @@ import kotlinx.coroutines.launch
 fun BrowseScreen(
     title: String,
     onBack: () -> Unit,
-    onOpenDetail: (sourceId: Long, vodId: String) -> Unit,
+    onOpenDetail: (sourceId: Long, vodId: String, title: String) -> Unit,
     onOpenSearch: () -> Unit,
     viewModel: BrowseViewModel = hiltViewModel(),
 ) {
@@ -276,7 +276,7 @@ private fun CategoryPage(
     posterSize: PosterSizeSpec,
     ratioCache: SnapshotStateMap<String, Float>,
     isActive: Boolean,
-    onOpenDetail: (Long, String) -> Unit,
+    onOpenDetail: (Long, String, String) -> Unit,
     onRetry: () -> Unit,
     onLoadMore: () -> Unit,
     onEnsureLoaded: () -> Unit,
@@ -376,7 +376,7 @@ private fun CategoryPage(
                                 subtitle = vod.remarks,
                                 width = null,
                                 modifier = Modifier.fillMaxWidth(),
-                                onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
+                                onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
                             )
                         }
                         gridFooter(pane, onLoadMore)
@@ -400,7 +400,7 @@ private fun CategoryPage(
                                 width = null,
                                 modifier = Modifier.fillMaxWidth(),
                                 aspectRatio = 16f / 10f,
-                                onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
+                                onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
                             )
                         }
                         gridFooter(pane, onLoadMore)
@@ -429,7 +429,7 @@ private fun CategoryPage(
                                     val key = vod.pic.orEmpty()
                                     if (key.isNotEmpty()) ratioCache[key] = resolved
                                 },
-                                onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
+                                onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
                             )
                         }
                         if (pane.loadingMore) {

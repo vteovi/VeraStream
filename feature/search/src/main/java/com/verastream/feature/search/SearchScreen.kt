@@ -70,7 +70,7 @@ import com.verastream.core.ui.component.toDisplayText
 @Composable
 fun SearchScreen(
     onBack: () -> Unit,
-    onOpenDetail: (sourceId: Long, vodId: String) -> Unit,
+    onOpenDetail: (sourceId: Long, vodId: String, title: String) -> Unit,
     viewModel: SearchViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -198,7 +198,7 @@ private fun ScopedSearchResults(
     posterSize: PosterSizeSpec,
     loadingMore: Boolean,
     hasMorePages: Boolean,
-    onOpenDetail: (Long, String) -> Unit,
+    onOpenDetail: (Long, String, String) -> Unit,
     onLoadMore: () -> Unit,
 ) {
     val error = group.error
@@ -255,7 +255,7 @@ private fun ScopedSearchResults(
                             subtitle = vod.remarks,
                             width = null,
                             modifier = Modifier.fillMaxWidth(),
-                            onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
+                            onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
                         )
                     }
                     scopedFooter(loadingMore, hasMorePages)
@@ -279,7 +279,7 @@ private fun ScopedSearchResults(
                             width = null,
                             modifier = Modifier.fillMaxWidth(),
                             aspectRatio = 16f / 10f,
-                            onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
+                            onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
                         )
                     }
                     scopedFooter(loadingMore, hasMorePages)
@@ -305,7 +305,7 @@ private fun ScopedSearchResults(
                                 val key = vod.pic.orEmpty()
                                 if (key.isNotEmpty()) ratioCache[key] = resolved
                             },
-                            onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
+                            onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
                         )
                     }
                     if (loadingMore) {
@@ -386,7 +386,7 @@ private fun SearchHistory(
 @Composable
 private fun SearchGroupSection(
     group: SearchGroup,
-    onOpenDetail: (Long, String) -> Unit,
+    onOpenDetail: (Long, String, String) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
         Row(
@@ -425,7 +425,7 @@ private fun SearchGroupSection(
                         title = vod.name,
                         posterUrl = vod.pic,
                         subtitle = vod.remarks ?: vod.year,
-                        onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
+                        onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
                     )
                 }
             }

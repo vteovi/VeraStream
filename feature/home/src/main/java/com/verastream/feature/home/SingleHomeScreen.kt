@@ -102,7 +102,7 @@ import kotlinx.coroutines.launch
 fun SingleHomeScreen(
     state: HomeUiState,
     viewModel: HomeViewModel,
-    onOpenDetail: (sourceId: Long, vodId: String) -> Unit,
+    onOpenDetail: (sourceId: Long, vodId: String, title: String) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSources: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -228,7 +228,7 @@ private fun SingleSourceContent(
     layout: PosterLayout,
     posterSize: PosterSizeSpec,
     ratioCache: SnapshotStateMap<String, Float>,
-    onOpenDetail: (Long, String) -> Unit,
+    onOpenDetail: (Long, String, String) -> Unit,
 ) {
     // 第一个标签固定是推荐，后面是该源的分类
     val tabs = remember(state.categories) {
@@ -308,7 +308,7 @@ private fun RecommendPage(
     layout: PosterLayout,
     posterSize: PosterSizeSpec,
     ratioCache: SnapshotStateMap<String, Float>,
-    onOpenDetail: (Long, String) -> Unit,
+    onOpenDetail: (Long, String, String) -> Unit,
     onRetry: () -> Unit,
 ) {
     val gridState = rememberLazyGridState()
@@ -349,7 +349,7 @@ private fun HomeCategoryPage(
     posterSize: PosterSizeSpec,
     ratioCache: SnapshotStateMap<String, Float>,
     isActive: Boolean,
-    onOpenDetail: (Long, String) -> Unit,
+    onOpenDetail: (Long, String, String) -> Unit,
     onRetry: () -> Unit,
     onLoadMore: () -> Unit,
     onEnsureLoaded: () -> Unit,
@@ -411,7 +411,7 @@ private fun VodGrid(
     staggeredState: LazyStaggeredGridState,
     showFooter: Boolean,
     onLoadMore: () -> Unit,
-    onOpenDetail: (Long, String) -> Unit,
+    onOpenDetail: (Long, String, String) -> Unit,
 ) {
     val platformContext = LocalPlatformContext.current
 
@@ -462,7 +462,7 @@ private fun VodGrid(
                             subtitle = vod.remarks,
                             width = null,
                             modifier = Modifier.fillMaxWidth(),
-                            onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
+                            onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
                         )
                     }
                     if (showFooter) paneFooter(pane, onLoadMore)
@@ -486,7 +486,7 @@ private fun VodGrid(
                             width = null,
                             modifier = Modifier.fillMaxWidth(),
                             aspectRatio = 16f / 10f,
-                            onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
+                            onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
                         )
                     }
                     if (showFooter) paneFooter(pane, onLoadMore)
@@ -512,7 +512,7 @@ private fun VodGrid(
                                 val key = vod.pic.orEmpty()
                                 if (key.isNotEmpty()) ratioCache[key] = resolved
                             },
-                            onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
+                            onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
                         )
                     }
                     if (showFooter) {

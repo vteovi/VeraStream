@@ -51,7 +51,7 @@ import com.verastream.data.source.SourceFeed
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
-    onOpenDetail: (sourceId: Long, vodId: String) -> Unit,
+    onOpenDetail: (sourceId: Long, vodId: String, title: String) -> Unit,
     onOpenBrowse: (sourceId: Long, sourceName: String) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSources: () -> Unit,
@@ -161,7 +161,7 @@ internal fun EmptySources(onOpenSources: () -> Unit) {
 @Composable
 private fun SourceSection(
     feed: SourceFeed,
-    onOpenDetail: (Long, String) -> Unit,
+    onOpenDetail: (Long, String, String) -> Unit,
     onOpenBrowse: (Long, String) -> Unit,
     onRetry: () -> Unit,
 ) {
@@ -221,7 +221,7 @@ private fun SourceSection(
                         title = vod.name,
                         posterUrl = vod.pic,
                         cornerText = vod.remarks ?: vod.year,
-                        onClick = { onOpenDetail(vod.sourceId, vod.vodId) },
+                        onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
                     )
                 }
             }

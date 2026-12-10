@@ -33,6 +33,11 @@ data class DetailUiState(
     val useExternalPlayer: Boolean = false,
     /** 外部播放时是否附带 .m3u 选集列表：只在本页有效，默认关闭，不持久化。 */
     val externalPlaylist: Boolean = false,
+    /**
+     * 当前源给不出内容时，用片名去聚合搜索的关键词；null 表示不需要兜底。
+     * 界面拿到它就直接跳搜索页，不再让用户停在一片空白上。
+     */
+    val fallbackKeyword: String? = null,
 ) {
     val hasResume: Boolean get() = resume != null && (resume.positionMs > 0L || resume.episodeIndex > 0)
 }
@@ -59,6 +64,9 @@ class DetailViewModel @Inject constructor(
     private val vodId: String = com.verastream.core.common.decodeRouteArg(
         savedStateHandle.get<String>("vodId").orEmpty(),
     )
+
+    /** 列表页点海报时带过来的片名，详情取不到时用它去聚合搜索。 */
+    private val vodTitle: String = savedStateHandle.get<String>("title").orEmpty()
 
     private val _uiState = MutableStateFlow(DetailUiState())
     val uiState: StateFlow<DetailUiState> = _uiState.asStateFlow()
@@ -125,6 +133,10 @@ class DetailViewModel @Inject constructor(
                             it.selectedLine,
                             it.linePickedByUser,
                         ),
+                        // 一条线路都没有，说明这个源给不出能播的内容，同样引导去其它源
+                        fallbackKeyword = vodTitle.takeIf { name ->
+                            name.isNotBlank() && result.value.lines.isEmpty()
+                        },
                     )
                 }
 
@@ -132,12 +144,23 @@ class DetailViewModel @Inject constructor(
                     if (it.detail != null) {
                         it.copy(loading = false)
                     } else {
-                        it.copy(loading = false, error = result.error)
+                        it.copy(
+                            loading = false,
+                            error = result.error,
+                            // 网络/超时是临时故障，留在本页重试；内容层面的失败才转去聚合搜索
+                            fallbackKeyword = vodTitle.takeIf { name ->
+                                name.isNotBlank() && result.error.isMissingContent()
+                            },
+                        )
                     }
                 }
             }
         }
     }
+
+    /** 内容层面的失败（源里没有这部片、爬虫返回无法解析），适合改用聚合搜索兜底。 */
+    private fun DataError.isMissingContent(): Boolean =
+        this is DataError.Empty || this is DataError.Parse
 
     fun selectLine(index: Int) {
         _uiState.update { it.copy(selectedLine = index, linePickedByUser = true) }

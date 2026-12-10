@@ -113,11 +113,25 @@ fun DetailScreen(
     title: String,
     onBack: () -> Unit,
     onPlay: (PlaybackTarget) -> Unit,
+    onOpenSearch: (String) -> Unit,
     viewModel: DetailViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    // 当前源给不出内容（爬虫详情拿不到 / 一条线路都没有）时，带着片名直接跳聚合搜索，
+    // 与 TVBox 的做法一致：与其停在一片空白上，不如让用户在其它源里找同一部片
+    val fallbackKeyword = state.fallbackKeyword
+    LaunchedEffect(fallbackKeyword) {
+        if (fallbackKeyword.isNullOrBlank()) return@LaunchedEffect
+        Toast.makeText(
+            context,
+            "当前源没有「$fallbackKeyword」的详情，已为你聚合搜索",
+            Toast.LENGTH_SHORT,
+        ).show()
+        onOpenSearch(fallbackKeyword)
+    }
 
     /** 解析出最终地址后拉起外部播放器：设置里选了就直达，没选弹系统选择器。 */
     fun launchExternalPlay(episodeIndex: Int?, fromResume: Boolean) {

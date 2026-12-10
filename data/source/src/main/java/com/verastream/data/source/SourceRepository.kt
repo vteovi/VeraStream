@@ -26,7 +26,10 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** 源的增删改查、健康检查与订阅导入。 */
 @Singleton
@@ -143,7 +146,10 @@ class SourceRepository @Inject constructor(
         val settings = settingsRepository.current()
         val startedAt = System.currentTimeMillis()
         val result = if (source.type == SourceType.JAR) {
-            jarClient.homeContent(source)
+            // 爬虫可能卡在自己的网络请求里，没有超时保护会堵住整轮检测
+            withTimeoutOrNull(settings.readTimeoutMs + JAR_TIMEOUT_GRACE_MS) {
+                jarClient.homeContent(source)
+            } ?: AppResult.Failure(DataError.Timeout())
         } else {
             client.fetch(source, MacCmsUrl.classes(source.apiUrl), settings)
         }
@@ -179,7 +185,7 @@ class SourceRepository @Inject constructor(
     }
 
     /**
-     * 并发上限 3 体检全部源，用于源管理页的"检测全部"。
+     * 并发体检全部源，用于源管理页的"检测全部"。
      * [onProgress] 在每完成一个源时回调（已完成数, 总数），供界面显示进度。
      */
     suspend fun checkAll(
@@ -189,16 +195,22 @@ class SourceRepository @Inject constructor(
         val total = sources.size
         val finished = AtomicInteger(0)
         onProgress(0, total)
+        // 采集站只是普通的 HTTP 请求，可以多开几条线；爬虫源要下载 jar、初始化运行时，
+        // 并发太高会互相抢 CPU，单独限流
+        val cmsSlots = Semaphore(CMS_CONCURRENCY)
+        val jarSlots = Semaphore(JAR_CONCURRENCY)
         coroutineScope {
             sources
-                .chunked(HEALTH_CHECK_CONCURRENCY)
-                .flatMap { chunk ->
-                    chunk.map { source ->
-                        async {
-                            checkHealth(source).also { onProgress(finished.incrementAndGet(), total) }
-                        }
-                    }.awaitAll()
+                .map { source ->
+                    async {
+                        // 不用 chunked 分批：一批里最慢的源会拖住后面整批，
+                        // 信号量是连续调度，空出槽位立刻补下一个源
+                        val slots = if (source.type == SourceType.JAR) jarSlots else cmsSlots
+                        slots.withPermit { checkHealth(source) }
+                            .also { onProgress(finished.incrementAndGet(), total) }
+                    }
                 }
+                .awaitAll()
         }
     }
 
@@ -318,6 +330,14 @@ class SourceRepository @Inject constructor(
 
     private companion object {
         const val DEAD_THRESHOLD = 3
-        const val HEALTH_CHECK_CONCURRENCY = 3
+
+        /** 采集站检测的并发数：纯 HTTP 请求，多开不心疼。 */
+        const val CMS_CONCURRENCY = 6
+
+        /** 爬虫源检测的并发数：每个都要下载 jar 并初始化运行时，串一点更稳。 */
+        const val JAR_CONCURRENCY = 2
+
+        /** 爬虫检测在用户设置的读超时之上再宽限的时间，用来容纳 jar 下载与初始化。 */
+        const val JAR_TIMEOUT_GRACE_MS = 10_000L
     }
 }
