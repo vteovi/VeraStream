@@ -1,7 +1,9 @@
 package com.verastream.data.source.jar
 
 import android.content.Context
+import android.os.Build
 import com.github.catvod.Init
+import com.github.catvod.crawler.JarResourceClassLoader
 import com.github.catvod.crawler.Spider
 import com.github.catvod.utils.Util
 import com.verastream.core.common.AppDispatchers
@@ -9,10 +11,17 @@ import com.verastream.core.common.AppResult
 import com.verastream.core.model.DataError
 import com.verastream.core.model.Source
 import com.verastream.data.source.maccms.MacCmsPage
+import dalvik.system.BaseDexClassLoader
 import dalvik.system.DexClassLoader
+import dalvik.system.InMemoryDexClassLoader
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.ZipFile
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -41,7 +50,7 @@ class JarSourceClient @Inject constructor(
     private val dispatchers: AppDispatchers,
 ) {
 
-    private val loaders = ConcurrentHashMap<String, DexClassLoader>()
+    private val loaders = ConcurrentHashMap<String, BaseDexClassLoader>()
     private val spiders = ConcurrentHashMap<String, Spider>()
     private val locks = ConcurrentHashMap<String, Mutex>()
 
@@ -50,8 +59,23 @@ class JarSourceClient @Inject constructor(
         runCatching { Init.set(context.applicationContext) }
     }
 
-    suspend fun homeContent(source: Source): AppResult<MacCmsPage> =
-        pageCall(source) { spider -> spider.homeContent(true) }
+    /**
+     * 首页内容。很多爬虫把推荐位放在 [homeVideoContent] 里，`homeContent` 只返回分类，
+     * 只调前者会表现为「这个源点开什么都没有」，这里做一次兜底。
+     */
+    suspend fun homeContent(source: Source): AppResult<MacCmsPage> {
+        val primary = pageCall(source) { spider -> spider.homeContent(true) }
+        val page = (primary as? AppResult.Success)?.value
+        if (page != null && page.vods.isNotEmpty()) return primary
+
+        val fallback = pageCall(source) { spider -> spider.homeVideoContent() }
+        val fallbackPage = (fallback as? AppResult.Success)?.value
+        if (fallbackPage != null && fallbackPage.vods.isNotEmpty()) {
+            // 分类仍以 homeContent 为准，推荐位只补列表
+            return AppResult.Success(fallbackPage.copy(classes = page?.classes ?: fallbackPage.classes))
+        }
+        return primary
+    }
 
     suspend fun categoryContent(source: Source, typeId: String, page: Int): AppResult<MacCmsPage> =
         pageCall(source) { spider ->
@@ -152,12 +176,12 @@ class JarSourceClient @Inject constructor(
         spiders.entries.removeAll { it.value === spider }
     }
 
-    private suspend fun loaderFor(source: Source): AppResult<DexClassLoader> {
+    private suspend fun loaderFor(source: Source): AppResult<BaseDexClassLoader> {
         val file = when (val result = downloads.ensure(source.jarUrl.orEmpty(), source.name)) {
             is AppResult.Failure -> return AppResult.Failure(result.error)
             is AppResult.Success -> result.value
         }
-        // jar 被替换后大小或时间会变，旧 DexClassLoader 不再复用
+        // jar 被替换后大小或时间会变，旧类加载器不再复用
         val key = Util.md5(source.jarUrl.orEmpty()) + ":" + file.length() + ":" + file.lastModified()
         loaders[key]?.let { return AppResult.Success(it) }
         val mutex = locks.getOrPut(key) { Mutex() }
@@ -165,7 +189,7 @@ class JarSourceClient @Inject constructor(
             loaders[key]?.let { return@withLock AppResult.Success(it) }
             runCatching {
                 val dexDir = File(context.cacheDir, "jar-dex").apply { if (!exists()) mkdirs() }
-                val loader = DexClassLoader(file.absolutePath, dexDir.absolutePath, null, context.classLoader)
+                val loader = createClassLoader(file, dexDir)
                 // jar 里的 Init 负责把 Context 交给爬虫内部工具类，失败不影响调用
                 runCatching {
                     loader.loadClass("com.github.catvod.spider.Init")
@@ -178,5 +202,95 @@ class JarSourceClient @Inject constructor(
         }
     }
 
+    /**
+     * 与 TVBoxOS-Mobile 的 JarLoader.createClassLoader 同一套策略。
+     *
+     * Android 14（API 34）起系统禁止 DexClassLoader 加载可写目录里的 dex，
+     * 只能把 classes*.dex 读进内存交给 [InMemoryDexClassLoader]；
+     * 而它从内存加载时找不到 jar 内资源（爬虫会 `getResourceAsStream("assets/xxx.so")` 取自带 native 库），
+     * 所以把能从 jar 里读资源的 [JarResourceClassLoader] 挂成它的 parent。
+     *
+     * 14 以下沿用 DexClassLoader（它本身就能读 jar 内资源），jar 设成只读。
+     */
+    private fun createClassLoader(jar: File, optDir: File): BaseDexClassLoader {
+        if (Build.VERSION.SDK_INT >= SDK_ANDROID_14) {
+            try {
+                val buffers = readDexBuffers(jar)
+                if (buffers != null && buffers.isNotEmpty()) {
+                    val parent = JarResourceClassLoader(jar, context.classLoader)
+                    return InMemoryDexClassLoader(buffers, parent)
+                }
+            } catch (t: Throwable) {
+                t.printStackTrace()
+            }
+        }
+        runCatching { jar.setReadOnly() }
+        return DexClassLoader(jar.absolutePath, optDir.absolutePath, null, context.classLoader)
+    }
+
+    /**
+     * 读出 jar/zip（或裸 dex）里的所有 classes*.dex。
+     *
+     * 内存是这条路的硬约束：dex 只能整份放进直接内存，所以裸 dex 用文件只读映射（零拷贝），
+     * zip 里的条目按 entry 大小一次 allocateDirect 再边读边写，峰值只留一份，避免 OOM。
+     */
+    private fun readDexBuffers(jar: File): Array<ByteBuffer>? {
+        val head = ByteArray(4)
+        FileInputStream(jar).use { it.read(head) }
+        if (head.size == 4 && head[0] == 'd'.code.toByte() && head[1] == 'e'.code.toByte() &&
+            head[2] == 'x'.code.toByte() && head[3] == '\n'.code.toByte()
+        ) {
+            return arrayOf(mapReadOnly(jar))
+        }
+        ZipFile(jar).use { zip ->
+            val names = zip.entries().asSequence()
+                .filter { !it.isDirectory && it.name.endsWith(".dex") && !it.name.contains('/') }
+                .map { it.name }
+                .sorted()
+                .toList()
+            if (names.isEmpty()) return null
+            return Array(names.size) { index ->
+                val entry = zip.getEntry(names[index]) ?: error("dex entry missing: ${names[index]}")
+                readEntryToDirect(zip.getInputStream(entry), entry.size)
+            }
+        }
+    }
+
+    /** 裸 dex：文件映射成只读 ByteBuffer，零拷贝。 */
+    private fun mapReadOnly(file: File): ByteBuffer = FileInputStream(file).use { input ->
+        val channel: FileChannel = input.channel
+        channel.map(FileChannel.MapMode.READ_ONLY, 0, channel.size())
+    }
+
+    /** 按 entry 的 uncompressed size 一次分配直接内存，边读边写；size 未知时退回整块读。 */
+    private fun readEntryToDirect(input: InputStream, size: Long): ByteBuffer {
+        if (size <= 0L || size > Int.MAX_VALUE) {
+            val bytes = input.use { it.readBytes() }
+            val buffer = ByteBuffer.allocateDirect(bytes.size)
+            buffer.put(bytes)
+            buffer.flip()
+            return buffer
+        }
+        val buffer = ByteBuffer.allocateDirect(size.toInt())
+        val chunk = ByteArray(64 * 1024)
+        input.use { ins ->
+            var total = 0L
+            while (total < size) {
+                var len = ins.read(chunk)
+                if (len <= 0) break
+                if (total + len > size) len = (size - total).toInt()
+                buffer.put(chunk, 0, len)
+                total += len
+            }
+        }
+        buffer.flip()
+        return buffer
+    }
+
     private fun jarKey(source: Source): String = Util.md5(source.jarUrl.orEmpty())
+
+    private companion object {
+        /** Android 14(API 34) 起系统禁止 DexClassLoader 加载可写目录里的 dex。 */
+        const val SDK_ANDROID_14 = 34
+    }
 }

@@ -1,6 +1,6 @@
 package com.github.catvod.net;
 
-import android.annotation.SuppressLint;
+import android.net.Uri;
 import android.text.TextUtils;
 
 import androidx.collection.ArrayMap;
@@ -9,17 +9,12 @@ import com.github.catvod.bean.Doh;
 import com.github.catvod.net.interceptor.RequestInterceptor;
 import com.github.catvod.net.interceptor.ResponseInterceptor;
 import com.github.catvod.utils.Path;
+import com.github.catvod.utils.Util;
 
-import java.net.ProxySelector;
-import java.security.SecureRandom;
-import java.security.cert.X509Certificate;
+import java.util.Collections;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
-
-import javax.net.ssl.SSLContext;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.X509TrustManager;
 
 import okhttp3.Cache;
 import okhttp3.Call;
@@ -37,16 +32,12 @@ public class OkHttp {
 
     private static final int TIMEOUT = 30 * 1000;
     private static final int CACHE = 100 * 1024 * 1024;
-    private static final ProxySelector defaultSelector;
+    private static final java.net.ProxySelector defaultSelector = java.net.ProxySelector.getDefault();
 
     private boolean proxy;
     private DnsOverHttps dns;
     private OkHttpClient client;
-    private OkProxySelector selector;
-
-    static {
-        defaultSelector = ProxySelector.getDefault();
-    }
+    private ProxySelector selector;
 
     private static class Loader {
         static volatile OkHttp INSTANCE = new OkHttp();
@@ -61,21 +52,24 @@ public class OkHttp {
     }
 
     public void setDoh(Doh doh) {
-        OkHttpClient dohClient = new OkHttpClient.Builder().cache(new Cache(Path.doh(), CACHE)).build();
+        OkHttpClient dohClient = new OkHttpClient.Builder().cache(new Cache(Path.doh(), CACHE)).hostnameVerifier(SSLCompat.VERIFIER).sslSocketFactory(new SSLCompat(), SSLCompat.TM).build();
         dns = doh.getUrl().isEmpty() ? null : new DnsOverHttps.Builder().client(dohClient).url(HttpUrl.get(doh.getUrl())).bootstrapDnsHosts(doh.getHosts()).build();
         client = null;
     }
 
     public void setProxy(String proxy) {
         ProxySelector.setDefault(TextUtils.isEmpty(proxy) ? defaultSelector : selector());
-        if (!TextUtils.isEmpty(proxy)) selector().setProxy(proxy);
+        if (!TextUtils.isEmpty(proxy)) {
+            selector().setHosts(Collections.singletonList(".*"));
+            selector().setProxy(proxy);
+        }
         this.proxy = !TextUtils.isEmpty(proxy);
         client = null;
     }
 
-    public static OkProxySelector selector() {
+    public static ProxySelector selector() {
         if (get().selector != null) return get().selector;
-        return get().selector = new OkProxySelector();
+        return get().selector = new ProxySelector();
     }
 
     public static OkHttpClient client() {
@@ -99,7 +93,6 @@ public class OkHttp {
         try {
             return url.startsWith("http") ? newCall(url).execute().body().string() : "";
         } catch (Exception e) {
-            e.printStackTrace();
             return "";
         }
     }
@@ -108,17 +101,22 @@ public class OkHttp {
         try {
             return newCall(url, Headers.of(headers)).execute().body().string();
         } catch (Exception e) {
-            e.printStackTrace();
             return "";
         }
     }
 
     public static Call newCall(String url) {
+        Uri uri = Uri.parse(url);
+        if (uri.getUserInfo() != null) return newCall(url, Headers.of("Authorization", Util.basic(uri)));
         return client().newCall(new Request.Builder().url(url).build());
     }
 
     public static Call newCall(OkHttpClient client, String url) {
         return client.newCall(new Request.Builder().url(url).build());
+    }
+
+    public static Call newCall(OkHttpClient client, String url, Headers headers) {
+        return client.newCall(new Request.Builder().url(url).headers(headers).build());
     }
 
     public static Call newCall(String url, Headers headers) {
@@ -151,36 +149,8 @@ public class OkHttp {
 
     private static OkHttpClient.Builder getBuilder() {
         HttpLoggingInterceptor logging = new HttpLoggingInterceptor().setLevel(HttpLoggingInterceptor.Level.NONE);
-        OkHttpClient.Builder builder = new OkHttpClient.Builder().cookieJar(OkCookieJar.get()).addInterceptor(new RequestInterceptor()).addInterceptor(logging).addNetworkInterceptor(new ResponseInterceptor()).connectTimeout(TIMEOUT, TimeUnit.MILLISECONDS).readTimeout(TIMEOUT, TimeUnit.MILLISECONDS).writeTimeout(TIMEOUT, TimeUnit.MILLISECONDS).dns(dns()).hostnameVerifier((hostname, session) -> true).followRedirects(true).sslSocketFactory(getSSLContext().getSocketFactory(), trustAllCertificates());
+        OkHttpClient.Builder builder = new OkHttpClient.Builder().cookieJar(OkCookieJar.get()).addInterceptor(new RequestInterceptor()).addInterceptor(logging).addNetworkInterceptor(new ResponseInterceptor()).connectTimeout(TIMEOUT, TimeUnit.MILLISECONDS).readTimeout(TIMEOUT, TimeUnit.MILLISECONDS).writeTimeout(TIMEOUT, TimeUnit.MILLISECONDS).dns(dns()).hostnameVerifier(SSLCompat.VERIFIER).sslSocketFactory(new SSLCompat(), SSLCompat.TM);
         builder.proxySelector(get().proxy ? selector() : defaultSelector);
         return builder;
-    }
-
-    private static SSLContext getSSLContext() {
-        try {
-            SSLContext context = SSLContext.getInstance("TLS");
-            context.init(null, new TrustManager[]{trustAllCertificates()}, new SecureRandom());
-            return context;
-        } catch (Throwable e) {
-            return null;
-        }
-    }
-
-    @SuppressLint({"TrustAllX509TrustManager", "CustomX509TrustManager"})
-    private static X509TrustManager trustAllCertificates() {
-        return new X509TrustManager() {
-            @Override
-            public void checkClientTrusted(X509Certificate[] chain, String authType) {
-            }
-
-            @Override
-            public void checkServerTrusted(X509Certificate[] chain, String authType) {
-            }
-
-            @Override
-            public X509Certificate[] getAcceptedIssuers() {
-                return new X509Certificate[0];
-            }
-        };
     }
 }

@@ -1,5 +1,6 @@
 package com.github.catvod.utils;
 
+import android.net.Uri;
 import android.os.Environment;
 import android.util.Log;
 
@@ -10,10 +11,14 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Enumeration;
 import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 public class Path {
 
@@ -38,6 +43,14 @@ public class Path {
 
     public static File files() {
         return Init.context().getFilesDir();
+    }
+
+    public static File externalFiles() {
+        return Init.context().getExternalFilesDir("");
+    }
+
+    public static File externalCache() {
+        return Init.context().getExternalCacheDir();
     }
 
     public static String rootPath() {
@@ -104,6 +117,11 @@ public class Path {
         return new File(epg(), name);
     }
 
+    public static File so(String name) {
+        if (name.startsWith("http")) return new File(so(), Uri.parse(name).getLastPathSegment());
+        return new File("mitv".equals(name) ? cache() : so(), "lib".concat(name).concat(".so"));
+    }
+
     public static File js(String name) {
         return new File(js(), name);
     }
@@ -122,6 +140,14 @@ public class Path {
         File file1 = new File(path.replace("file:/", ""));
         File file2 = new File(path.replace("file:/", rootPath()));
         return file2.exists() ? file2 : file1.exists() ? file1 : new File(path);
+    }
+
+    public static String asset(String fileName) {
+        try {
+            return read(Init.context().getAssets().open(fileName));
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     public static String read(File file) {
@@ -206,6 +232,14 @@ public class Path {
         }
     }
 
+    public static void copy(InputStream inputStream, OutputStream outputStream) throws IOException {
+        byte[] buffer = new byte[8192];
+        int amountRead;
+        while ((amountRead = inputStream.read(buffer)) != -1) {
+            outputStream.write(buffer, 0, amountRead);
+        }
+    }
+
     public static List<File> list(File dir) {
         File[] files = dir.listFiles();
         return files == null ? Collections.emptyList() : Arrays.asList(files);
@@ -215,6 +249,31 @@ public class Path {
         if (dir == null) return;
         if (dir.isDirectory()) for (File file : list(dir)) clear(file);
         if (dir.delete()) Log.d(TAG, "Deleted:" + dir.getAbsolutePath());
+    }
+
+    public static void unzip(File target, File path) {
+        try (ZipFile zip = new ZipFile(target.getAbsolutePath())) {
+            Enumeration<?> entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = (ZipEntry) entries.nextElement();
+                File out = new File(path, entry.getName());
+                if (entry.isDirectory()) out.mkdirs();
+                else copy(zip.getInputStream(entry), out);
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    public static File chmod(File file) {
+        try {
+            Process process = Runtime.getRuntime().exec("chmod 777 " + file);
+            process.waitFor();
+            return file;
+        } catch (Exception e) {
+            e.printStackTrace();
+            return file;
+        }
     }
 
     public static File create(File file) throws Exception {
