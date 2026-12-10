@@ -139,6 +139,20 @@ class SourcesViewModel @Inject constructor(
         }
     }
 
+    /** 一键清除开关处于关闭状态的源。 */
+    fun deleteDisabled() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(busy = true) }
+            val removed = sourceRepository.deleteDisabled()
+            _uiState.update {
+                it.copy(
+                    busy = false,
+                    message = if (removed > 0) "已清除 $removed 个已关闭的源" else "没有已关闭的源",
+                )
+            }
+        }
+    }
+
     /** 启动全量检测。任务在应用级作用域执行，离开页面也不会中断。 */
     fun checkAll() {
         healthChecker.start()

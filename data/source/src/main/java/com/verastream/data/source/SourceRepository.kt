@@ -145,9 +145,20 @@ class SourceRepository @Inject constructor(
     }
 
     /**
+     * 一键清除已关闭的源：删除开关处于关闭状态的源及其分类缓存，返回删除的条数。
+     * 开关只由用户自己决定，检测结果不会自动改开关，所以这里的都是用户关掉的源。
+     */
+    suspend fun deleteDisabled(): Int = withContext(dispatchers.io) {
+        val ids = sourceDao.getDisabledIds()
+        if (ids.isEmpty()) return@withContext 0
+        ids.forEach { categoryDao.deleteBySource(it) }
+        sourceDao.deleteByIds(ids)
+        ids.size
+    }
+
+    /**
      * 探测一次 `ac=list`，成功记延迟，失败累计失败次数，连续 3 次置为不可用。
-     * 检测结果同时写回启用开关：能用的自动打开，检测失败的自动关闭，
-     * 避免用户还留着已失效的源参与搜索与列表。
+     * 只写健康状态，不动启用开关：开关代表用户自己的选择，检测不能偷偷关掉源。
      */
     suspend fun checkHealth(source: Source): Source = withContext(dispatchers.io) {
         val settings = settingsRepository.current()
@@ -169,9 +180,7 @@ class SourceRepository @Inject constructor(
         when (result) {
             is AppResult.Success -> {
                 sourceDao.updateHealth(source.id, SourceHealth.OK.name, latency, now, 0)
-                sourceDao.setEnabled(source.id, true)
                 source.copy(
-                    enabled = true,
                     health = SourceHealth.OK,
                     latencyMs = latency,
                     lastCheckedAt = now,
@@ -183,9 +192,7 @@ class SourceRepository @Inject constructor(
                 val failCount = source.failCount + 1
                 val health = if (failCount >= DEAD_THRESHOLD) SourceHealth.DEAD else SourceHealth.DEGRADED
                 sourceDao.updateHealth(source.id, health.name, source.latencyMs, now, failCount)
-                sourceDao.setEnabled(source.id, false)
                 source.copy(
-                    enabled = false,
                     health = health,
                     lastCheckedAt = now,
                     failCount = failCount,

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.HealthAndSafety
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.material3.AlertDialog
@@ -75,6 +76,8 @@ fun SourcesScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
+    var showClearDisabledDialog by remember { mutableStateOf(false) }
+    var showMenu by remember { mutableStateOf(false) }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(viewModel::importFromFile)
@@ -142,6 +145,35 @@ fun SourcesScreen(
         )
     }
 
+    if (showClearDisabledDialog) {
+        val disabledCount = state.sources.count { !it.enabled }
+        AlertDialog(
+            onDismissRequest = { showClearDisabledDialog = false },
+            title = { Text("清除已关闭的源") },
+            text = {
+                Text(
+                    if (disabledCount > 0) {
+                        "将删除 $disabledCount 个开关已关闭的源及其分类缓存，已启用的源会保留。"
+                    } else {
+                        "当前没有已关闭的源。"
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deleteDisabled()
+                        showClearDisabledDialog = false
+                    },
+                    enabled = disabledCount > 0,
+                ) { Text("清除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDisabledDialog = false }) { Text("取消") }
+            },
+        )
+    }
+
     if (showAddDialog) {
         AddSourceDialog(
             onDismiss = { showAddDialog = false },
@@ -180,14 +212,54 @@ fun SourcesScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = viewModel::checkAll) {
-                        Icon(Icons.Filled.HealthAndSafety, contentDescription = "检测全部")
-                    }
-                    IconButton(onClick = { showClearDialog = true }) {
-                        Icon(Icons.Filled.DeleteSweep, contentDescription = "清除不可用的源")
-                    }
-                    IconButton(onClick = { showImportDialog = true }) {
-                        Icon(Icons.Filled.FileDownload, contentDescription = "导入订阅")
+                    // 操作都收进右上角菜单，避免一排图标挤在标题栏
+                    Box {
+                        IconButton(onClick = { showMenu = true }) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = "更多操作")
+                        }
+                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("检测全部") },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.HealthAndSafety, contentDescription = null)
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    viewModel.checkAll()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("导入订阅") },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.FileDownload, contentDescription = null)
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    showImportDialog = true
+                                },
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("清除已关闭的源") },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.DeleteSweep, contentDescription = null)
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    showClearDisabledDialog = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("清除不可用的源") },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.DeleteSweep, contentDescription = null)
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    showClearDialog = true
+                                },
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -228,7 +300,8 @@ fun SourcesScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
+                    // 底部多留出一截：否则最后一张卡的开关会被右下角悬浮按钮挡住
+                    contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 96.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(state.sources, key = { it.id }) { source ->
