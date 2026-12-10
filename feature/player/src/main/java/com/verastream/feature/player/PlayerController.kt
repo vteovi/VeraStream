@@ -49,6 +49,8 @@ class PlayerController(
 
     private var player: Player? = null
     private var settings: AppSettings = AppSettings()
+    /** 源级别的默认请求头，分集自己带请求头时会覆盖它。 */
+    private var baseHeaders: Map<String, String> = emptyMap()
     private var progressJob: Job? = null
     private var lastSavedAt = 0L
     private var lastTarget: PlaybackTarget? = null
@@ -289,6 +291,8 @@ class PlayerController(
             return
         }
         _state.update { it.copy(loading = true, error = null, buffering = true) }
+        // 爬虫解析出的地址常常要求带 Referer / User-Agent，按分集覆盖默认请求头
+        headerInjector.headers = baseHeaders + episode.headers
         player.setMediaItem(buildMediaItem(state, episode), startPositionMs.coerceAtLeast(0L))
         player.prepare()
         player.playWhenReady = true
@@ -329,17 +333,16 @@ class PlayerController(
         }
     }.getOrDefault("")
 
-    private fun applyHeaders(sourceId: Long) {
-        scope.launch {
-            val source = sourceRepository.getSource(sourceId)
-            headerInjector.headers = buildMap {
-                put("User-Agent", settings.userAgent.ifBlank { AppSettings.DEFAULT_USER_AGENT })
-                val referer = settings.referer.ifBlank {
-                    source?.let { originOf(it.apiUrl) }.orEmpty()
-                }
-                if (referer.isNotBlank()) put("Referer", referer)
+    private suspend fun applyHeaders(sourceId: Long) {
+        val source = sourceRepository.getSource(sourceId)
+        baseHeaders = buildMap {
+            put("User-Agent", settings.userAgent.ifBlank { AppSettings.DEFAULT_USER_AGENT })
+            val referer = settings.referer.ifBlank {
+                source?.let { originOf(it.apiUrl) }.orEmpty()
             }
+            if (referer.isNotBlank()) put("Referer", referer)
         }
+        headerInjector.headers = baseHeaders
     }
 
     private fun startProgressLoop() {

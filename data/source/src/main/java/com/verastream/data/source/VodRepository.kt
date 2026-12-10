@@ -326,15 +326,18 @@ class VodRepository @Inject constructor(
     ): AppResult<VodDetail> {
         val line = detail.lines.getOrNull(lineIndex) ?: return AppResult.Success(detail)
         val episode = line.episodes.getOrNull(episodeIndex) ?: return AppResult.Success(detail)
-        if (PlayPageResolver.isDirectMedia(episode.url)) return AppResult.Success(detail)
 
-        // 爬虫源的播放地址由爬虫自己解析（playerContent），比抓网页更准
+        // 爬虫源先让爬虫解析：即使是直链，也常常需要它返回的 Referer / User-Agent 才能拉流
         if (source != null && source.type == SourceType.JAR) {
-            val resolved = (jarClient.playbackUrl(source, line.name, episode.url) as? AppResult.Success)?.value
-            if (!resolved.isNullOrBlank() && resolved != episode.url) {
-                return AppResult.Success(detail.replacingEpisode(lineIndex, episodeIndex, resolved))
+            val playback = (jarClient.playback(source, line.name, episode.url) as? AppResult.Success)?.value
+            if (playback != null && playback.url.isNotBlank()) {
+                return AppResult.Success(
+                    detail.replacingEpisode(lineIndex, episodeIndex, playback.url, playback.headers),
+                )
             }
         }
+
+        if (PlayPageResolver.isDirectMedia(episode.url)) return AppResult.Success(detail)
 
         val settings = settingsRepository.current()
         val headers = buildMap {
@@ -496,11 +499,19 @@ class VodRepository @Inject constructor(
         return fallback()
     }
 
-    /** 把某一集的播放地址替换成解析后的真实地址。 */
-    private fun VodDetail.replacingEpisode(lineIndex: Int, episodeIndex: Int, url: String): VodDetail {
+    /** 把某一集的播放地址（和爬虫要求的请求头）替换成解析后的真实地址。 */
+    private fun VodDetail.replacingEpisode(
+        lineIndex: Int,
+        episodeIndex: Int,
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+    ): VodDetail {
         val line = lines[lineIndex]
         val episodes = line.episodes.toMutableList()
-        episodes[episodeIndex] = episodes[episodeIndex].copy(url = url)
+        episodes[episodeIndex] = episodes[episodeIndex].copy(
+            url = url,
+            headers = if (headers.isEmpty()) episodes[episodeIndex].headers else headers,
+        )
         val newLines = lines.toMutableList()
         newLines[lineIndex] = line.copy(episodes = episodes)
         return copy(lines = newLines)

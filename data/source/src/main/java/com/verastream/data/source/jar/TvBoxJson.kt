@@ -11,7 +11,6 @@ import org.json.JSONObject
  * 爬虫标准字段是 `vod_*`，不少自写爬虫只用 `id` / `name` / `pic` 这类短字段，两种都兼容。
  */
 internal object TvBoxJson {
-
     fun parsePage(json: String): MacCmsPage {
         val root = JSONObject(json)
         return MacCmsPage(
@@ -26,10 +25,30 @@ internal object TvBoxJson {
     }
 
     /** `parse` 非 0 表示还需要网页解析（嗅探）才能拿到媒体地址，这里直接放弃。 */
-    fun playUrl(json: String): String? {
+    fun playback(json: String): JarPlayback? {
         val root = JSONObject(json)
         if ((root.int("parse") ?: 0) != 0) return null
-        return root.str("url") ?: root.str("playUrl")
+        val url = root.str("url") ?: root.str("playUrl") ?: return null
+        return JarPlayback(url = fixScheme(url), headers = headers(root.opt("header")))
+    }
+
+    private fun headers(element: Any?): Map<String, String> = when (element) {
+        is JSONObject -> buildMap {
+            element.keys().forEach { key -> element.str(key)?.let { put(key, it) } }
+        }
+
+        is String -> runCatching { headers(JSONObject(element)) }.getOrDefault(emptyMap())
+        else -> emptyMap()
+    }
+
+    /** 有些爬虫只给 `host/path`，没有协议头，按 https 补全。 */
+    private fun fixScheme(raw: String): String {
+        val url = raw.trim()
+        if (url.startsWith("http://") || url.startsWith("https://")) return url
+        if (url.startsWith("//")) return "https:$url"
+        if (url.startsWith("/") || url.contains(' ')) return url
+        val host = url.substringBefore('/')
+        return if (host.contains('.')) "https://$url" else url
     }
 
     private fun JSONArray?.toVodList(): List<MacCmsVod> {

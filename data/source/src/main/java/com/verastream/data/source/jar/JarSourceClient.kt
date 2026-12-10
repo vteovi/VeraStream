@@ -20,6 +20,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+/** 爬虫解析出的播放地址，连同它要求带的请求头。 */
+data class JarPlayback(
+    val url: String,
+    val headers: Map<String, String> = emptyMap(),
+)
+
 /**
  * TVBox 的 Java 爬虫源（`type: 3`，`api` 形如 `csp_Xxx`）调用入口。
  *
@@ -63,9 +69,9 @@ class JarSourceClient @Inject constructor(
         }
 
     /** 让爬虫把播放页解析成真实播放地址；需要网页解析（parse=1）时返回 null。 */
-    suspend fun playbackUrl(source: Source, flag: String, id: String): AppResult<String?> =
+    suspend fun playback(source: Source, flag: String, id: String): AppResult<JarPlayback?> =
         when (val result = call(source) { spider -> spider.playerContent(flag, id, emptyList()) }) {
-            is AppResult.Success -> AppResult.Success(TvBoxJson.playUrl(result.value))
+            is AppResult.Success -> AppResult.Success(TvBoxJson.playback(result.value))
             is AppResult.Failure -> result
         }
 

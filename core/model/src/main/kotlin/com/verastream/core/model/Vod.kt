@@ -40,6 +40,8 @@ data class Episode(
     val index: Int,
     val name: String,
     val url: String,
+    /** 爬虫解析播放地址时要求的请求头（Referer / User-Agent 等），没有则为空。 */
+    val headers: Map<String, String> = emptyMap(),
 ) {
     val playable: Boolean
         get() = url.isNotBlank() &&

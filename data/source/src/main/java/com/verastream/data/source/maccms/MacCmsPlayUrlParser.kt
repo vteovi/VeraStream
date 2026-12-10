@@ -89,7 +89,15 @@ internal object MacCmsPlayUrlParser {
             return url
         }
         if (url.startsWith("//")) return "https:$url"
-        if (origin.isNullOrBlank()) return url
+        if (origin.isNullOrBlank()) {
+            // 有些接口直接给 `host/path`，没有协议头，按 https 补全，否则播放器拿不到流
+            val host = url.substringBefore('/')
+            return if (!url.startsWith("/") && !url.contains(' ') && host.contains('.')) {
+                "https://$url"
+            } else {
+                url
+            }
+        }
         return if (url.startsWith("/")) origin + url else "$origin/$url"
     }
 }
