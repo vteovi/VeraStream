@@ -110,7 +110,7 @@ class SyncRepository @Inject constructor(
         val counts = linkedMapOf<SyncScope, Int>()
         // 远端源 id -> 本机源 id，收藏、记录与按源设置都靠它换算
         val remoteToLocalId = mutableMapOf<Long, Long>()
-        var localByApiUrl = sourceDao.getAll().associateBy { it.apiUrl }
+        var localByApiUrl = sourceDao.getAll().associateBy { sourceKey(it.apiUrl) }
 
         if (SyncScope.SOURCES in scopes) {
             val array = data.optJSONArray("sources") ?: JSONArray()
@@ -120,14 +120,17 @@ class SyncRepository @Inject constructor(
             for (index in 0 until array.length()) {
                 if (isCancelled()) throw SyncCancelled()
                 val item = array.optJSONObject(index) ?: continue
-                val apiUrl = normalizeApiUrl(item.optString("apiUrl"))
-                if (apiUrl.isBlank()) continue
                 val type = runCatching {
                     SourceType.valueOf(item.optString("type", SourceType.CMS.name))
                 }.getOrDefault(SourceType.CMS)
+                // 只有采集站能按接口地址规则归一化；爬虫源是 `csp_Xxx` 类名、
+                // Python/JS 是脚本地址，补斜杠或去查询串会让爬虫找不到入口
+                val rawApi = item.optString("apiUrl").trim()
+                val apiUrl = if (type == SourceType.CMS) normalizeApiUrl(rawApi) else rawApi
+                if (apiUrl.isBlank()) continue
                 val jarUrl = item.optString("jarUrl").takeIf { it.isNotBlank() }
                 val ext = item.optString("ext").takeIf { it.isNotBlank() }
-                val existing = localByApiUrl[apiUrl]
+                val existing = localByApiUrl[sourceKey(apiUrl)]
                 if (existing == null) {
                     val newId = sourceDao.insert(
                         SourceEntity(
@@ -168,7 +171,7 @@ class SyncRepository @Inject constructor(
             // 爬虫源同步过来后自动下载 jar，对方设备不用再手动打开每个源触发下载
             jarPrefetches.forEach { (jarUrl, label) -> jarDownloads.prefetch(jarUrl, label) }
             // 新增的源也要进索引，后面按接口地址匹配收藏时才能找到
-            localByApiUrl = sourceDao.getAll().associateBy { it.apiUrl }
+            localByApiUrl = sourceDao.getAll().associateBy { sourceKey(it.apiUrl) }
         }
 
         if (SyncScope.FAVORITES in scopes) {
@@ -270,7 +273,7 @@ class SyncRepository @Inject constructor(
     ): Long? {
         val apiUrl = item.optString("sourceApiUrl")
         if (apiUrl.isNotBlank()) {
-            localByApiUrl[normalizeApiUrl(apiUrl)]?.let { return it.id }
+            localByApiUrl[sourceKey(apiUrl)]?.let { return it.id }
         }
         remoteToLocalId[item.optLong("sourceId", 0L)]?.let { return it }
         val name = item.optString("sourceName")
@@ -287,9 +290,16 @@ class SyncRepository @Inject constructor(
         val prefix = SettingsRepository.perSourcePrefix(key) ?: return key
         val apiUrl = item.optString("sourceApiUrl")
         if (apiUrl.isBlank()) return null
-        val local = localByApiUrl[normalizeApiUrl(apiUrl)] ?: return null
+        val local = localByApiUrl[sourceKey(apiUrl)] ?: return null
         return "$prefix${local.id}"
     }
+
+    /**
+     * 源匹配键：去掉首尾空白与末尾斜杠。
+     * 爬虫源的 `csp_Xxx` 类名不能补斜杠，旧版本同步过的数据末尾可能多一个 `/`，
+     * 用这个键能把它和正确地址认成同一个源并顺手修正。
+     */
+    private fun sourceKey(apiUrl: String): String = apiUrl.trim().trimEnd('/')
 
     private fun SourceEntity.toJson(): JSONObject = JSONObject().apply {
         put("id", id)
