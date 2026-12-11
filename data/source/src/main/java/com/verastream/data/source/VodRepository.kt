@@ -20,6 +20,7 @@ import com.verastream.core.model.Source
 import com.verastream.core.model.SourceType
 import com.verastream.core.model.VodDetail
 import com.verastream.core.model.VodPage
+import com.verastream.core.model.VodSummary
 import com.verastream.core.network.HttpEngine
 import com.verastream.data.source.jar.JarPlayback
 import com.verastream.data.source.jar.JarSourceClient
@@ -27,11 +28,13 @@ import com.verastream.data.source.maccms.MacCmsClient
 import com.verastream.data.source.maccms.MacCmsPage
 import com.verastream.data.source.maccms.MacCmsPlayUrlParser
 import com.verastream.data.source.maccms.MacCmsUrl
+import com.verastream.data.source.maccms.MacCmsVod
 import com.verastream.data.source.maccms.PlayPageResolver
 import com.verastream.data.source.maccms.cleanDescription
 import com.verastream.data.source.maccms.toSummary
 import com.verastream.data.source.maccms.toVodPage
 import com.verastream.data.source.py.PySourceClient
+import java.util.Collections
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.coroutineScope
@@ -70,6 +73,34 @@ class VodRepository @Inject constructor(
     private val detailCache: DetailCache,
     private val dispatchers: AppDispatchers,
 ) {
+
+    /**
+     * 列表里最近显示过的海报（key = `源id|影片id`）。
+     * 有些爬虫源的详情接口会在 `vod_pic` 里返回广告图，详情页海报优先沿用列表这张，
+     * 保证点进去前后是同一张图。只放内存里、限制条数，重启后自然失效。
+     */
+    private val listPosters: MutableMap<String, String> = Collections.synchronizedMap(
+        object : LinkedHashMap<String, String>(256, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+                size > MAX_REMEMBERED_POSTERS
+        },
+    )
+
+    /** 记下列表里每张海报，供详情页兜底使用。 */
+    private fun rememberListPosters(source: Source, vods: List<MacCmsVod>) {
+        vods.forEach { vod ->
+            val pic = vod.pic?.takeIf { it.isNotBlank() } ?: return@forEach
+            listPosters["${source.id}|${vod.vodId}"] = pic
+        }
+    }
+
+    /** 详情页海报：爬虫源优先用列表里那张，避免详情接口返回广告图。 */
+    private fun preferredPoster(source: Source, summary: VodSummary): VodSummary {
+        if (source.type != SourceType.PYTHON && source.type != SourceType.JAR) return summary
+        val listPic = listPosters["${source.id}|${summary.vodId}"]?.takeIf { it.isNotBlank() }
+            ?: return summary
+        return if (listPic == summary.pic) summary else summary.copy(pic = listPic)
+    }
 
     /**
      * 首页渐进式加载：先发出占位行，每个源拉完立刻推一次，
@@ -150,6 +181,7 @@ class VodRepository @Inject constructor(
         return when (val result = fetchListPage(source, settings, typeId = null, page = 1)) {
             is AppResult.Success -> {
                 sourceRepository.recordOutcome(source, true, System.currentTimeMillis() - startedAt)
+                rememberListPosters(source, result.value.vods)
                 SourceFeed(
                     source = source,
                     items = result.value.vods.distinctBy { it.vodId }
@@ -226,6 +258,7 @@ class VodRepository @Inject constructor(
         when (result) {
             is AppResult.Success -> {
                 sourceRepository.recordOutcome(source, true)
+                rememberListPosters(source, result.value.vods)
                 val vodPage = result.value.toVodPage(source)
                 // 第一页顺手存进分类缓存，下次进页面先拿它铺海报
                 if (page == 1) browseCache.write(sourceId, typeId, vodPage.items, vodPage.hasNextPage)
@@ -241,7 +274,16 @@ class VodRepository @Inject constructor(
 
     /** 只读详情缓存，不发请求：进详情页时先用它立刻渲染。 */
     suspend fun cachedDetail(sourceId: Long, vodId: String): CachedDetail? =
-        detailCache.read(sourceId, vodId)
+        withContext(dispatchers.io) {
+            val cached = detailCache.read(sourceId, vodId) ?: return@withContext null
+            val source = sourceDao.getById(sourceId)?.toModel() ?: return@withContext cached
+            val summary = preferredPoster(source, cached.detail.summary)
+            if (summary == cached.detail.summary) {
+                cached
+            } else {
+                cached.copy(detail = cached.detail.copy(summary = summary))
+            }
+        }
 
     suspend fun detail(sourceId: Long, vodId: String): AppResult<VodDetail> = withContext(dispatchers.io) {
         val source = sourceDao.getById(sourceId)?.toModel()
@@ -267,7 +309,7 @@ class VodRepository @Inject constructor(
                     origin = originOf(source.apiUrl),
                 )
                 val detail = VodDetail(
-                    summary = vod.toSummary(source),
+                    summary = preferredPoster(source, vod.toSummary(source)),
                     director = vod.director,
                     actors = vod.actor,
                     content = cleanDescription(vod.content),
@@ -407,6 +449,7 @@ class VodRepository @Inject constructor(
                     when (result) {
                         is AppResult.Success -> {
                             sourceRepository.recordOutcome(source, true)
+                            rememberListPosters(source, result.value.vods)
                             SearchGroup(
                                 sourceId = source.id,
                                 sourceName = source.name,
@@ -550,5 +593,8 @@ class VodRepository @Inject constructor(
 
         /** 探测 `<播放页>/index.m3u8` 的超时。 */
         const val PAGE_PROBE_TIMEOUT_MS = 8_000L
+
+        /** 列表海报最多记这么多条，够覆盖最近浏览过的内容即可。 */
+        const val MAX_REMEMBERED_POSTERS = 1_500
     }
 }
