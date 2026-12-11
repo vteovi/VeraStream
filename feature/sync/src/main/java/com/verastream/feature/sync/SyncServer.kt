@@ -10,6 +10,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 /**
  * 共享端的极简 HTTP 服务：只处理 `GET /sync`，返回 JSON 数据。
@@ -56,7 +57,12 @@ class SyncServer private constructor(
             val (status, body) = if (requestLine.startsWith("GET ") && path.startsWith("/sync")) {
                 runCatching { payload() }.fold(
                     onSuccess = { "200 OK" to it },
-                    onFailure = { "500 Internal Server Error" to ByteArray(0) },
+                    onFailure = { error ->
+                        // 把失败原因带回接收端，界面上能直接看到是哪一步出的问题
+                        val reason = (error.message ?: error.javaClass.simpleName).take(200)
+                        val detail = JSONObject().apply { put("error", reason) }.toString()
+                        "500 Internal Server Error" to detail.toByteArray(Charsets.UTF_8)
+                    },
                 )
             } else {
                 "404 Not Found" to ByteArray(0)

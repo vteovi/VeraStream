@@ -344,35 +344,39 @@ class SyncRepository @Inject constructor(
      */
     private fun attachSpiderFile(source: SourceEntity, item: JSONObject, budget: Long): Long {
         if (budget <= 0L) return 0L
-        val isJar = source.type == SourceType.JAR.name
-        val file = when {
-            isJar -> source.jarUrl?.takeIf { it.isNotBlank() }?.let(::cachedJarFile)
-            source.type == SourceType.PYTHON.name -> cachedScriptFile(source.apiUrl)
-            else -> null
-        } ?: return 0L
-        if (file.length() <= 0L ||
-            file.length() > budget ||
-            file.length() > MAX_SINGLE_ATTACHMENT_BYTES
-        ) {
-            return 0L
-        }
-        val bytes = runCatching { file.readBytes() }.getOrNull() ?: return 0L
-        item.put(
-            if (isJar) "jarFile" else "scriptFile",
-            Base64.encodeToString(bytes, Base64.NO_WRAP),
-        )
-        return bytes.size.toLong()
+        // 单个源出问题（文件损坏、内存不足等）只跳过附件，不能让整个共享直接 500
+        return runCatching {
+            val isJar = source.type == SourceType.JAR.name
+            val file = when {
+                isJar -> source.jarUrl?.takeIf { it.isNotBlank() }?.let(::cachedJarFile)
+                source.type == SourceType.PYTHON.name -> cachedScriptFile(source.apiUrl)
+                else -> null
+            } ?: return@runCatching 0L
+            // 先按文件长度判断，避免把超大文件读进内存
+            if (file.length() <= 0L ||
+                file.length() > budget ||
+                file.length() > MAX_SINGLE_ATTACHMENT_BYTES
+            ) {
+                return@runCatching 0L
+            }
+            val bytes = file.readBytes()
+            item.put(
+                if (isJar) "jarFile" else "scriptFile",
+                Base64.encodeToString(bytes, Base64.NO_WRAP),
+            )
+            bytes.size.toLong()
+        }.getOrDefault(0L)
     }
 
     private fun cachedJarFile(jarUrl: String): File? {
         val url = jarUrl.substringBefore(";md5;").trim()
         if (url.isEmpty()) return null
         val file = jarCacheFile(jarUrl)
-        if (!file.isFile) return null
+        if (!file.isFile || file.length() <= 0L) return null
         // 与下载器一致的校验：地址里带 md5 时，文件内容必须对得上
         val expected = jarUrl.substringAfter(";md5;", "").trim()
         if (expected.isNotEmpty() &&
-            !md5(file.readBytes()).equals(expected, ignoreCase = true)
+            !md5OfFile(file).equals(expected, ignoreCase = true)
         ) {
             return null
         }
@@ -414,6 +418,22 @@ class SyncRepository @Inject constructor(
     private fun md5(bytes: ByteArray): String = MessageDigest.getInstance("MD5")
         .digest(bytes)
         .joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
+
+    /** 流式计算文件 MD5，避免为了校验把整个 jar 读进内存。 */
+    private fun md5OfFile(file: File): String {
+        val digest = MessageDigest.getInstance("MD5")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") {
+            (it.toInt() and 0xFF).toString(16).padStart(2, '0')
+        }
+    }
 
     private fun SourceEntity.toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -463,9 +483,9 @@ class SyncRepository @Inject constructor(
         const val PY_DIR = "py"
 
         /** 单个附件上限，过大的 jar 不塞进同步 JSON，交给对端按 URL 下载。 */
-        const val MAX_SINGLE_ATTACHMENT_BYTES = 8L * 1024 * 1024
+        const val MAX_SINGLE_ATTACHMENT_BYTES = 6L * 1024 * 1024
 
-        /** 一次同步最多带多少字节的爬虫程序，避免 JSON 过大把内存撑爆。 */
-        const val MAX_TOTAL_ATTACHMENT_BYTES = 48L * 1024 * 1024
+        /** 一次同步最多带多少字节的爬虫程序，避免 JSON 过大导致内存不足。 */
+        const val MAX_TOTAL_ATTACHMENT_BYTES = 24L * 1024 * 1024
     }
 }

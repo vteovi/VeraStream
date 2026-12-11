@@ -71,8 +71,16 @@ object SyncClient {
         val request = Request.Builder().url("http://$host:$port/sync").get().build()
         client.newCall(request).execute().use { response ->
             if (response.code != 200) {
+                val detail = runCatching { response.body?.string() }.getOrNull()
+                val reason = detail
+                    ?.let { runCatching { org.json.JSONObject(it).optString("error") }.getOrNull() }
+                    ?.takeIf { it.isNotBlank() }
                 throw SyncException(
-                    "对方 $host:$port 返回 HTTP ${response.code}，这个端口上跑的可能不是 VeraStream。",
+                    if (reason != null) {
+                        "对方 $host:$port 同步失败（HTTP ${response.code}）：$reason"
+                    } else {
+                        "对方 $host:$port 返回 HTTP ${response.code}，这个端口上跑的可能不是 VeraStream。"
+                    },
                 )
             }
             val body = response.body ?: throw SyncException("对方没有返回数据")
