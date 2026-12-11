@@ -176,7 +176,23 @@ class HomeViewModel @Inject constructor(
 
     /** 顶栏源下拉里长按：直接关闭这个源，方便快速筛掉不能用的源。 */
     fun disableSource(sourceId: Long) {
-        viewModelScope.launch { sourceRepository.setEnabled(sourceId, false) }
+        val state = _uiState.value
+        val enabled = state.enabledSources
+        // 关掉当前正在看的源时，切到菜单里它的上一个源（没有上一个就取下一个），
+        // 这样可以沿着列表一个个往下筛，而不是每次都跳回第一个源
+        val target = if (sourceId == state.singleSourceId) {
+            val index = enabled.indexOfFirst { it.id == sourceId }
+            enabled.getOrNull(index - 1) ?: enabled.getOrNull(index + 1)
+        } else {
+            null
+        }
+        if (target != null) {
+            loadSingle(target.id)
+        }
+        viewModelScope.launch {
+            if (target != null) settingsRepository.setSingleHomeSourceId(target.id)
+            sourceRepository.setEnabled(sourceId, false)
+        }
     }
 
     /** 切换当前源的海报展示方式（与分类页共用同一份设置）。 */

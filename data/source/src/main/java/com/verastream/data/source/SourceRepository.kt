@@ -337,7 +337,7 @@ class SourceRepository @Inject constructor(
                 return@forEach
             }
             if (entry.type == SourceType.JS && !jsClient.isSupported) {
-                skipped += SubscriptionParseResult.SkippedEntry(entry.name, "当前设备不支持 JS 源")
+                skipped += SubscriptionParseResult.SkippedEntry(entry.name, "当前版本不支持 JS 源")
                 return@forEach
             }
             // 爬虫源的 api 是 `csp_Xxx` 类名或脚本地址，不能按接口地址规则补斜杠

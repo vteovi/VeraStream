@@ -35,6 +35,8 @@ class VeraStreamApp : Application(), SingletonImageLoader.Factory {
     /** 图片专用的客户端：与接口共用连接池和超时，额外补上缓存头。 */
     private val imageClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
+            // 爬虫源的海报地址可能把 Referer / User-Agent 拼在 URL 后面，先拆出来再请求
+            .addInterceptor(PosterHeadersInterceptor())
             .addNetworkInterceptor(PosterCacheInterceptor())
             .build()
     }
