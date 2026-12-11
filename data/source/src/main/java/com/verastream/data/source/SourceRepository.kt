@@ -151,6 +151,18 @@ class SourceRepository @Inject constructor(
     }
 
     /**
+     * 一键清除不稳定的源：删除检测为不稳定（DEGRADED）的源及其分类缓存，
+     * 不可用（DEAD）的源仍交给「清除不可用的源」处理。返回删除的条数。
+     */
+    suspend fun deleteDegraded(): Int = withContext(dispatchers.io) {
+        val ids = sourceDao.getDegradedIds()
+        if (ids.isEmpty()) return@withContext 0
+        ids.forEach { categoryDao.deleteBySource(it) }
+        sourceDao.deleteByIds(ids)
+        ids.size
+    }
+
+    /**
      * 一键清除已关闭的源：删除开关处于关闭状态的源及其分类缓存，返回删除的条数。
      * 检测失败会被自动关闭，因此这里包含检测不可用 / 不稳定的源，也包含用户手动关掉的源。
      */

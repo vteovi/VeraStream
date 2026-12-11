@@ -130,10 +130,12 @@ class SearchViewModel @Inject constructor(
                 _uiState.update { state ->
                     // 按返回顺序追加，不再重排：结果边到边排，列表只向下增长，
                     // 免得新插入的源把已有内容顶下去、看起来像停在中间
-                    val merged = if (state.scopedToSource) {
-                        listOf(group)
-                    } else {
-                        state.groups.filterNot { it.sourceId == group.sourceId } + group
+                    val merged = when {
+                        // 本站搜索只有一个源，空结果也要保留，才能显示「没有找到」或错误原因
+                        state.scopedToSource -> listOf(group)
+                        // 聚合搜索里没有搜到内容的源（包括报错的）不占一栏，列表只留有结果的源
+                        group.hits.isEmpty() -> state.groups
+                        else -> state.groups.filterNot { it.sourceId == group.sourceId } + group
                     }
                     state.copy(
                         groups = merged,

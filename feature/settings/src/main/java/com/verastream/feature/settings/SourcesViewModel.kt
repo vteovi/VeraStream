@@ -150,6 +150,20 @@ class SourcesViewModel @Inject constructor(
         }
     }
 
+    /** 一键清除检测不稳定的源。 */
+    fun deleteDegraded() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(busy = true) }
+            val removed = sourceRepository.deleteDegraded()
+            _uiState.update {
+                it.copy(
+                    busy = false,
+                    message = if (removed > 0) "已清除 $removed 个不稳定的源" else "没有不稳定的源",
+                )
+            }
+        }
+    }
+
     /** 一键清除开关处于关闭状态的源。 */
     fun deleteDisabled() {
         viewModelScope.launch {

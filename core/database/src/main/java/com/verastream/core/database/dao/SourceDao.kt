@@ -68,6 +68,10 @@ interface SourceDao {
     @Query("SELECT id FROM sources WHERE health = 'DEAD'")
     suspend fun getUnhealthyIds(): List<Long>
 
+    /** 检测不稳定（DEGRADED）的源，用于"一键清除不稳定的源"。 */
+    @Query("SELECT id FROM sources WHERE health = 'DEGRADED'")
+    suspend fun getDegradedIds(): List<Long>
+
     /** 开关处于关闭状态的源，用于"一键清除已关闭的源"。 */
     @Query("SELECT id FROM sources WHERE enabled = 0")
     suspend fun getDisabledIds(): List<Long>

@@ -78,6 +78,7 @@ fun SourcesScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
+    var showClearDegradedDialog by remember { mutableStateOf(false) }
     var showClearDisabledDialog by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
 
@@ -141,6 +142,35 @@ fun SourcesScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showClearDialog = false }) { Text("取消") }
+            },
+        )
+    }
+
+    if (showClearDegradedDialog) {
+        val degradedCount = state.sources.count { it.health == SourceHealth.DEGRADED }
+        AlertDialog(
+            onDismissRequest = { showClearDegradedDialog = false },
+            title = { Text("清除不稳定的源") },
+            text = {
+                Text(
+                    if (degradedCount > 0) {
+                        "将删除 $degradedCount 个不稳定的源及其分类缓存，不可用与正常源会保留。"
+                    } else {
+                        "当前没有不稳定的源。"
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deleteDegraded()
+                        showClearDegradedDialog = false
+                    },
+                    enabled = degradedCount > 0,
+                ) { Text("清除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDegradedDialog = false }) { Text("取消") }
             },
         )
     }
@@ -267,6 +297,16 @@ fun SourcesScreen(
                                 onClick = {
                                     showMenu = false
                                     showClearDisabledDialog = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("清除不稳定的源") },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.DeleteSweep, contentDescription = null)
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    showClearDegradedDialog = true
                                 },
                             )
                             DropdownMenuItem(
