@@ -1,5 +1,6 @@
 package com.verastream.feature.home
 
+import android.content.Intent
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -38,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CropLandscape
 import androidx.compose.material.icons.filled.CropPortrait
@@ -72,6 +74,7 @@ import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -87,6 +90,7 @@ import com.verastream.core.ui.component.PosterCard
 import com.verastream.core.ui.component.PosterLayout
 import com.verastream.core.ui.component.PosterSizeSpec
 import com.verastream.core.ui.component.WaterfallPosterCard
+import com.verastream.feature.home.live.LiveActivity
 import kotlin.math.abs
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -112,6 +116,7 @@ fun SingleHomeScreen(
 ) {
     val layout = PosterLayout.fromName(state.layout)
     val posterSize = PosterSizeSpec.fromName(state.posterSize)
+    val context = LocalContext.current
     var showSizeMenu by remember { mutableStateOf(false) }
     // 瀑布流的图片宽高比缓存，避免卡片滚到眼前才开始变高
     val ratioCache = remember { mutableStateMapOf<String, Float>() }
@@ -129,6 +134,9 @@ fun SingleHomeScreen(
                     )
                 },
                 actions = {
+                    IconButton(onClick = { context.startActivity(Intent(context, LiveActivity::class.java)) }) {
+                        Icon(Icons.Filled.LiveTv, contentDescription = "直播")
+                    }
                     IconButton(onClick = onOpenSearch) {
                         Icon(Icons.Filled.Search, contentDescription = "搜索")
                     }
