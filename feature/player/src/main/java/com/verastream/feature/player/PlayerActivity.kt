@@ -31,7 +31,9 @@ import com.verastream.core.ui.theme.VeraStreamTheme
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 /**
  * 播放界面：只负责展示与交互，播放器本体由 [PlaybackEngine] 持有，
@@ -73,6 +75,12 @@ class PlayerActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 先同步读一次方向策略再显示第一帧：manifest 里写的是横屏，
+        // 如果等异步设置流回来再改，会先横屏显示一帧再转竖屏，看着像“先横屏又转竖屏”
+        playerOrientation = runBlocking(Dispatchers.IO) {
+            settingsRepository.current().playerOrientation
+        }
+        applyOrientation()
         enableEdgeToEdge()
         applyImmersiveMode()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -90,6 +98,8 @@ class PlayerActivity : FragmentActivity() {
 
         lifecycleScope.launch {
             settingsRepository.flow.collect { settings ->
+                // 设置里别的项变化也会触发这个流，方向没变就别重复设置
+                if (settings.playerOrientation == playerOrientation) return@collect
                 playerOrientation = settings.playerOrientation
                 applyOrientation()
             }
@@ -170,19 +180,25 @@ class PlayerActivity : FragmentActivity() {
 
     /**
      * 按设置决定屏幕方向。
-     * 跟随视频时如果还没拿到画面尺寸，先交给系统，等 onVideoSizeChanged 再定。
+     * 跟随视频时如果还没拿到画面尺寸，保持当前方向不动（manifest 的横屏），
+     * 等 onVideoSizeChanged 再定，避免先竖屏再横屏地闪一下。
      */
     private fun applyOrientation() {
-        requestedOrientation = when (playerOrientation) {
-            PlayerOrientation.AUTO_ROTATE -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
-            PlayerOrientation.FOLLOW_SYSTEM -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            PlayerOrientation.FOLLOW_VIDEO -> videoOrientation()
+        when (playerOrientation) {
+            PlayerOrientation.AUTO_ROTATE ->
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+
+            PlayerOrientation.FOLLOW_SYSTEM ->
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+
+            PlayerOrientation.FOLLOW_VIDEO ->
+                requestedOrientation = videoOrientation() ?: return
         }
     }
 
-    private fun videoOrientation(): Int {
+    private fun videoOrientation(): Int? {
         val size = engine.localPlayer.videoSize
-        if (size.width <= 0 || size.height <= 0) return ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        if (size.width <= 0 || size.height <= 0) return null
         val landscape = size.width * size.pixelWidthHeightRatio >= size.height
         return if (landscape) {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
