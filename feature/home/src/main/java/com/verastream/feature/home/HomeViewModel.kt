@@ -178,11 +178,11 @@ class HomeViewModel @Inject constructor(
     fun disableSource(sourceId: Long) {
         val state = _uiState.value
         val enabled = state.enabledSources
-        // 关掉当前正在看的源时，切到菜单里它的上一个源（没有上一个就取下一个），
+        // 关掉当前正在看的源时，切到菜单里它的下一个源（没有下一个就取上一个），
         // 这样可以沿着列表一个个往下筛，而不是每次都跳回第一个源
         val target = if (sourceId == state.singleSourceId) {
             val index = enabled.indexOfFirst { it.id == sourceId }
-            enabled.getOrNull(index - 1) ?: enabled.getOrNull(index + 1)
+            enabled.getOrNull(index + 1) ?: enabled.getOrNull(index - 1)
         } else {
             null
         }
