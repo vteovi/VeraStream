@@ -18,8 +18,6 @@ data class SubscriptionParseResult(
     val entries: List<SubscriptionEntry> = emptyList(),
     val skipped: List<SkippedEntry> = emptyList(),
     val subscriptionUrls: List<String> = emptyList(),
-    /** TVBox 配置里的 `lives`，导入时顺手记下来供直播页使用。 */
-    val lives: List<LiveSource> = emptyList(),
 ) {
     data class SkippedEntry(val name: String, val reason: String)
 }

@@ -3,7 +3,6 @@ package com.verastream.data.source
 import com.verastream.core.common.AppResult
 import com.verastream.core.common.normalizeApiUrl
 import com.verastream.core.model.DataError
-import com.verastream.core.model.LiveSource
 import com.verastream.core.model.SourceType
 import com.verastream.core.model.SubscriptionEntry
 import com.verastream.core.model.SubscriptionParseResult
@@ -220,54 +219,7 @@ class SubscriptionParser @Inject constructor() {
                 else -> entries += SubscriptionEntry(name = name, api = resolved, enabled = true)
             }
         }
-        return dedupe(SubscriptionParseResult(entries, skipped, collectSubscriptionUrls(root), collectLives(root)))
-    }
-
-    /**
-     * TVBox 配置里的直播源 `lives`。
-     *
-     * 常见两种写法：
-     * - `{name, url, ua}`：url 直接指向 m3u / txt 频道列表；
-     * - `{group, channels:[{name, urls:[...]}]}`：频道已经展开，url 可能是
-     *   `proxy://do=live&type=txt&ext=<base64 地址>`，需要解出真实列表地址。
-     */
-    private fun collectLives(root: JsonObject): List<LiveSource> {
-        val array = root["lives"] as? JsonArray ?: return emptyList()
-        val result = mutableListOf<LiveSource>()
-        array.forEach { element ->
-            val obj = element as? JsonObject ?: return@forEach
-            val rawName = obj.str("name") ?: obj.str("group").orEmpty()
-            val name = rawName.takeIf { it.isNotBlank() && !it.equals("redirect", true) } ?: "直播"
-            val ua = obj.str("ua")
-            val playerType = obj.int("playerType") ?: 0
-            val urls = mutableListOf<String>()
-            obj.str("url")?.let(urls::add)
-            val channels = obj["channels"] as? JsonArray
-            channels?.forEach channelLoop@{ channel ->
-                val channelObj = channel as? JsonObject ?: return@channelLoop
-                val channelUrls = channelObj["urls"] as? JsonArray ?: return@channelLoop
-                channelUrls.forEach { urlElement ->
-                    val text = (urlElement as? JsonPrimitive)?.content?.trim()
-                    if (!text.isNullOrEmpty()) urls += text
-                }
-            }
-            urls.mapNotNull { liveListUrl(it) }.forEach { resolved ->
-                result += LiveSource(name = name, url = resolved, ua = ua, playerType = playerType)
-            }
-        }
-        return result.distinctBy { it.url }
-    }
-
-    /** 把 `proxy://do=live&type=txt&ext=<base64>` 还原成真实列表地址。 */
-    private fun liveListUrl(raw: String): String? {
-        val url = raw.trim()
-        if (isHttpUrl(url)) return url
-        if (!url.startsWith("proxy://")) return null
-        val ext = url.substringAfter("ext=", "").substringBefore('&')
-        if (ext.isEmpty()) return null
-        return runCatching {
-            String(android.util.Base64.decode(ext, android.util.Base64.DEFAULT), Charsets.UTF_8)
-        }.getOrNull()?.takeIf(::isHttpUrl)
+        return dedupe(SubscriptionParseResult(entries, skipped, collectSubscriptionUrls(root)))
     }
 
     /**

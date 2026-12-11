@@ -3,11 +3,9 @@ package com.verastream.data.source
 import com.verastream.core.common.AppResult
 import com.verastream.core.datastore.SettingsRepository
 import com.verastream.core.model.DataError
-import com.verastream.core.model.LiveSource
 import com.verastream.core.model.SourceType
 import com.verastream.core.model.SubscriptionEntry
 import com.verastream.core.model.SubscriptionParseResult
-import com.verastream.data.source.live.LiveSourceStore
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -21,14 +19,12 @@ class SubscriptionImporter @Inject constructor(
     private val parser: SubscriptionParser,
     private val sourceRepository: SourceRepository,
     private val settingsRepository: SettingsRepository,
-    private val liveSourceStore: LiveSourceStore,
 ) {
 
     suspend fun importFromLink(link: String): AppResult<ImportSummary> {
         val settings = settingsRepository.current()
         val entries = mutableListOf<SubscriptionEntry>()
         val skipped = mutableListOf<SubscriptionParseResult.SkippedEntry>()
-        val lives = mutableListOf<LiveSource>()
         val visited = mutableSetOf<String>()
 
         suspend fun walk(url: String, depth: Int) {
@@ -50,7 +46,6 @@ class SubscriptionImporter @Inject constructor(
                     // 导航页里的配置是从别的地址拉到的，相对路径要按那个地址补全
                     entries += resolveLocations(parsed.value.entries, fetched.configUrl)
                     skipped += parsed.value.skipped
-                    lives += parsed.value.lives
                     parsed.value.subscriptionUrls
                         .take(MAX_SUB_CONFIGS)
                         .forEach { walk(resolveUrl(it, fetched.configUrl), depth + 1) }
@@ -59,9 +54,6 @@ class SubscriptionImporter @Inject constructor(
         }
 
         walk(link, 0)
-
-        // 订阅里可能只有直播没有点播站点，先把直播源记下来再判断是否报错
-        liveSourceStore.merge(lives)
 
         if (entries.isEmpty()) {
             return AppResult.Failure(DataError.Parse(skipped.firstOrNull()?.reason ?: "没有解析到可用的源"))
