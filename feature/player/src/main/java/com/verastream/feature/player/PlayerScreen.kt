@@ -458,23 +458,10 @@ fun PlayerScreen(
                                 tint = if (state.hasNextEpisode) Color.White else Color.Gray,
                             )
                         }
+                        TextButton(onClick = { showEpisodes = true }) {
+                            Text("选集", color = Color.White)
+                        }
                         Spacer(Modifier.weight(1f))
-                        IconButton(onClick = onToggleOrientation) {
-                            Icon(
-                                imageVector = Icons.Filled.ScreenRotation,
-                                contentDescription = "旋转屏幕",
-                                tint = Color.White,
-                            )
-                        }
-                        if (pipSupported) {
-                            IconButton(onClick = onEnterPip) {
-                                Icon(
-                                    imageVector = Icons.Filled.PictureInPictureAlt,
-                                    contentDescription = "画中画",
-                                    tint = Color.White,
-                                )
-                            }
-                        }
                         Box {
                             TextButton(onClick = { showSpeedMenu = true }) {
                                 Text("${state.speed}x", color = Color.White)
@@ -494,8 +481,21 @@ fun PlayerScreen(
                                 }
                             }
                         }
-                        TextButton(onClick = { showEpisodes = true }) {
-                            Text("选集", color = Color.White)
+                        IconButton(onClick = onToggleOrientation) {
+                            Icon(
+                                imageVector = Icons.Filled.ScreenRotation,
+                                contentDescription = "旋转屏幕",
+                                tint = Color.White,
+                            )
+                        }
+                        if (pipSupported) {
+                            IconButton(onClick = onEnterPip) {
+                                Icon(
+                                    imageVector = Icons.Filled.PictureInPictureAlt,
+                                    contentDescription = "画中画",
+                                    tint = Color.White,
+                                )
+                            }
                         }
                     }
                 }
