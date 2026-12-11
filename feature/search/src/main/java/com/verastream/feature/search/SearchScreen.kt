@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -94,7 +95,17 @@ fun SearchScreen(
                     TextField(
                         value = state.query,
                         onValueChange = viewModel::onQueryChange,
-                        placeholder = { Text(if (state.scopedToSource) "在本站搜索" else "搜索影片") },
+                        placeholder = {
+                            Text(
+                                when (state.scope) {
+                                    SearchScope.CURRENT ->
+                                        "在「${state.currentSourceName ?: "当前站点"}」中搜索"
+
+                                    SearchScope.LIBRARY -> "在收藏和历史中搜索"
+                                    SearchScope.ALL -> "搜索影片"
+                                },
+                            )
+                        },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -130,65 +141,111 @@ fun SearchScreen(
             )
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            when {
-                state.query.isBlank() -> SearchHistory(
-                    history = state.history,
-                    scoped = state.scopedToSource,
-                    onPick = viewModel::useKeyword,
-                    onClear = viewModel::clearHistory,
-                )
-
-                state.searching && state.groups.isEmpty() -> Box(
-                    Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                }
-
-                // 输入了但还没按回车：提示用户，不提前请求
-                !state.searched && state.groups.isEmpty() -> Box(
-                    Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "输入完成后按回车开始搜索",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            SearchScopeRow(
+                scope = state.scope,
+                canSearchCurrent = state.currentSourceId != null,
+                onSelect = viewModel::setScope,
+            )
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                when {
+                    state.query.isBlank() -> SearchHistory(
+                        history = state.history,
+                        scope = state.scope,
+                        onPick = viewModel::useKeyword,
+                        onClear = viewModel::clearHistory,
                     )
-                }
 
-                state.groups.isEmpty() -> EmptyState("没有找到相关内容")
-
-                // 本站搜索：单站点结果沿用该源的海报展示方式，滑到底自动加载下一页
-                state.scopedToSource -> ScopedSearchResults(
-                    group = state.groups.first(),
-                    layout = PosterLayout.fromName(state.layout),
-                    posterSize = PosterSizeSpec.fromName(state.posterSize),
-                    loadingMore = state.loadingMore,
-                    hasMorePages = state.page < state.pageCount,
-                    onOpenDetail = onOpenDetail, onSearchVod = onSearchVod,
-                    onLoadMore = viewModel::loadMore,
-                )
-
-                else -> LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    items(state.groups, key = { it.sourceId }) { group ->
-                        SearchGroupSection(group, onOpenDetail, onSearchVod)
+                    state.searching && state.groups.isEmpty() -> Box(
+                        Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                     }
-                    if (state.searching) {
-                        item {
-                            Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+
+                    // 输入了但还没按回车：提示用户，不提前请求
+                    !state.searched && state.groups.isEmpty() -> Box(
+                        Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "输入完成后按回车开始搜索",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    state.groups.isEmpty() -> EmptyState("没有找到相关内容")
+
+                    // 本站搜索：单站点结果沿用该源的海报展示方式，滑到底自动加载下一页
+                    state.scopedToSource -> ScopedSearchResults(
+                        group = state.groups.first(),
+                        layout = PosterLayout.fromName(state.layout),
+                        posterSize = PosterSizeSpec.fromName(state.posterSize),
+                        loadingMore = state.loadingMore,
+                        hasMorePages = state.page < state.pageCount,
+                        onOpenDetail = onOpenDetail, onSearchVod = onSearchVod,
+                        onLoadMore = viewModel::loadMore,
+                    )
+
+                    else -> LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        items(state.groups, key = { it.sourceId }) { group ->
+                            SearchGroupSection(group, onOpenDetail, onSearchVod)
+                        }
+                        if (state.searching) {
+                            item {
+                                Box(
+                                    Modifier.fillMaxWidth().padding(16.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+/** 搜索范围：全部站点 / 当前站点 / 收藏和历史。 */
+@Composable
+private fun SearchScopeRow(
+    scope: SearchScope,
+    canSearchCurrent: Boolean,
+    onSelect: (SearchScope) -> Unit,
+) {
+    LazyRow(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item {
+            FilterChip(
+                selected = scope == SearchScope.ALL,
+                onClick = { onSelect(SearchScope.ALL) },
+                label = { Text("全部站点") },
+            )
+        }
+        item {
+            FilterChip(
+                selected = scope == SearchScope.CURRENT,
+                onClick = { onSelect(SearchScope.CURRENT) },
+                enabled = canSearchCurrent,
+                label = { Text("当前站点") },
+            )
+        }
+        item {
+            FilterChip(
+                selected = scope == SearchScope.LIBRARY,
+                onClick = { onSelect(SearchScope.LIBRARY) },
+                label = { Text("收藏和历史") },
+            )
         }
     }
 }
@@ -355,7 +412,7 @@ private fun ScopedNoMoreRow() {
 @Composable
 private fun SearchHistory(
     history: List<String>,
-    scoped: Boolean,
+    scope: SearchScope,
     onPick: (String) -> Unit,
     onClear: () -> Unit,
 ) {
@@ -375,7 +432,11 @@ private fun SearchHistory(
         }
         if (history.isEmpty()) {
             Text(
-                text = if (scoped) "输入片名在本站内搜索" else "输入片名开始多源聚合搜索",
+                text = when (scope) {
+                    SearchScope.CURRENT -> "输入片名在本站内搜索"
+                    SearchScope.LIBRARY -> "输入片名在收藏和历史中搜索"
+                    SearchScope.ALL -> "输入片名开始多源聚合搜索"
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -427,7 +488,7 @@ private fun SearchGroupSection(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(group.hits, key = { it.vodId }) { vod ->
+                items(group.hits, key = { "${it.sourceId}_${it.vodId}" }) { vod ->
                     PosterCard(
                         title = vod.name,
                         posterUrl = vod.pic,

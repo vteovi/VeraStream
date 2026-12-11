@@ -5,7 +5,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.verastream.core.datastore.SettingsRepository
 import com.verastream.core.model.SearchGroup
+import com.verastream.core.model.SourceHealth
+import com.verastream.core.model.VodSummary
+import com.verastream.data.library.FavoriteRepository
+import com.verastream.data.library.HistoryRepository
 import com.verastream.data.library.SearchHistoryRepository
+import com.verastream.data.source.SourceRepository
 import com.verastream.data.source.VodRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -14,8 +19,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/** 搜索范围：全部站点 / 当前站点 / 收藏和历史。 */
+enum class SearchScope {
+    ALL,
+    CURRENT,
+    LIBRARY,
+}
 
 data class SearchUiState(
     val query: String = "",
@@ -24,6 +37,11 @@ data class SearchUiState(
     val searched: Boolean = false,
     val groups: List<SearchGroup> = emptyList(),
     val history: List<String> = emptyList(),
+    /** 当前搜索范围。 */
+    val scope: SearchScope = SearchScope.ALL,
+    /** 「当前站点」范围实际使用的源，没有启用源时为空。 */
+    val currentSourceId: Long? = null,
+    val currentSourceName: String? = null,
     /** 是否只搜索指定站点（从分类页进入时为 true）。 */
     val scopedToSource: Boolean = false,
     /** 当前已加载到第几页（本站搜索分页用）。 */
@@ -44,6 +62,9 @@ data class SearchUiState(
 class SearchViewModel @Inject constructor(
     private val vodRepository: VodRepository,
     private val searchHistoryRepository: SearchHistoryRepository,
+    private val favoriteRepository: FavoriteRepository,
+    private val historyRepository: HistoryRepository,
+    private val sourceRepository: SourceRepository,
     private val settingsRepository: SettingsRepository,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
@@ -58,6 +79,8 @@ class SearchViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(
         SearchUiState(
             query = initialKeyword,
+            // 从某个站点进来默认搜当前站点，从首页进来默认全站
+            scope = if (scopedSourceId != null) SearchScope.CURRENT else SearchScope.ALL,
             scopedToSource = scopedSourceId != null,
         ),
     )
@@ -69,6 +92,20 @@ class SearchViewModel @Inject constructor(
         viewModelScope.launch {
             searchHistoryRepository.observeRecent().collect { history ->
                 _uiState.update { it.copy(history = history) }
+            }
+        }
+        // 解析「当前站点」：优先用进入搜索页时指定的源，其次用单源首页选中的源，最后取第一个启用的源
+        viewModelScope.launch {
+            combine(
+                settingsRepository.flow,
+                sourceRepository.observeSources(),
+            ) { settings, sources -> settings to sources }.collect { (settings, sources) ->
+                val current = scopedSourceId?.let { id -> sources.firstOrNull { it.id == id } }
+                    ?: sources.firstOrNull { it.enabled && it.id == settings.singleHomeSourceId }
+                    ?: sources.firstOrNull { it.enabled }
+                _uiState.update {
+                    it.copy(currentSourceId = current?.id, currentSourceName = current?.name)
+                }
             }
         }
         // 本站搜索沿用该源在分类页的展示方式与全局海报尺寸
@@ -110,11 +147,45 @@ class SearchViewModel @Inject constructor(
         }
     }
 
+    /** 切换搜索范围：正在看结果时按新范围自动重搜一次。 */
+    fun setScope(scope: SearchScope) {
+        val state = _uiState.value
+        if (state.scope == scope) return
+        if (scope == SearchScope.CURRENT && state.currentSourceId == null && scopedSourceId == null) return
+        val resubmit = state.searched && state.query.isNotBlank()
+        searchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                scope = scope,
+                scopedToSource = scope == SearchScope.CURRENT,
+                groups = emptyList(),
+                // 已经在看结果时切换范围会立刻重搜，直接进入加载态，避免闪一下提示语
+                searching = resubmit,
+                searched = false,
+                page = 1,
+                pageCount = 1,
+                loadingMore = false,
+            )
+        }
+        if (resubmit) submit()
+    }
+
     /** 按回车或点历史词时才真正搜索。 */
     fun submit() {
         val value = _uiState.value.query.trim()
         if (value.isBlank()) return
+        val scope = _uiState.value.scope
+        val sourceId = if (scope == SearchScope.CURRENT) {
+            _uiState.value.currentSourceId ?: scopedSourceId
+        } else {
+            null
+        }
+        if (scope == SearchScope.CURRENT && sourceId == null) return
+
         searchJob?.cancel()
+        // 先把关键词记进历史：即便随后切走页面导致搜索协程被取消，这次搜索也算数
+        viewModelScope.launch { searchHistoryRepository.record(value) }
+
         searchJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -126,26 +197,84 @@ class SearchViewModel @Inject constructor(
                     loadingMore = false,
                 )
             }
-            vodRepository.search(value, sourceId = scopedSourceId).collect { group ->
-                _uiState.update { state ->
-                    // 按返回顺序追加，不再重排：结果边到边排，列表只向下增长，
-                    // 免得新插入的源把已有内容顶下去、看起来像停在中间
-                    val merged = when {
-                        // 本站搜索只有一个源，空结果也要保留，才能显示「没有找到」或错误原因
-                        state.scopedToSource -> listOf(group)
-                        // 聚合搜索里没有搜到内容的源（包括报错的）不占一栏，列表只留有结果的源
-                        group.hits.isEmpty() -> state.groups
-                        else -> state.groups.filterNot { it.sourceId == group.sourceId } + group
+            if (scope == SearchScope.LIBRARY) {
+                // 收藏和历史是本地数据，不需要联网，也没有分页
+                val localGroups = searchLibrary(value)
+                _uiState.update { it.copy(groups = localGroups) }
+            } else {
+                vodRepository.search(value, sourceId = sourceId).collect { group ->
+                    _uiState.update { state ->
+                        // 按返回顺序追加，不再重排：结果边到边排，列表只向下增长，
+                        // 免得新插入的源把已有内容顶下去、看起来像停在中间
+                        val merged = when {
+                            // 单站点搜索只有一个源，空结果也要保留，才能显示「没有找到」或错误原因
+                            state.scopedToSource -> listOf(group)
+                            // 聚合搜索里没有搜到内容的源（包括报错的）不占一栏，列表只留有结果的源
+                            group.hits.isEmpty() -> state.groups
+                            else -> state.groups.filterNot { it.sourceId == group.sourceId } + group
+                        }
+                        state.copy(
+                            groups = merged,
+                            page = 1,
+                            pageCount = group.pageCount.coerceAtLeast(1),
+                        )
                     }
-                    state.copy(
-                        groups = merged,
-                        page = 1,
-                        pageCount = group.pageCount.coerceAtLeast(1),
-                    )
                 }
             }
             _uiState.update { it.copy(searching = false, searched = true) }
-            searchHistoryRepository.record(value)
+        }
+    }
+
+    /** 在收藏和观看记录里按片名过滤，各拼成一组结果。 */
+    private suspend fun searchLibrary(keyword: String): List<SearchGroup> {
+        val favorites = favoriteRepository.observeFavorites().first()
+            .filter { it.vodName.contains(keyword, ignoreCase = true) }
+            // 同一部片可能在多个源都收藏过，按片名只留最近的一条
+            .distinctBy { it.vodName }
+            .map { favorite ->
+                VodSummary(
+                    sourceId = favorite.sourceId,
+                    sourceName = favorite.sourceName,
+                    vodId = favorite.vodId,
+                    name = favorite.vodName,
+                    pic = favorite.vodPic,
+                )
+            }
+        val history = historyRepository.observeRecent(limit = LIBRARY_HISTORY_LIMIT).first()
+            .filter { it.vodName.contains(keyword, ignoreCase = true) }
+            .distinctBy { it.vodName }
+            .map { entry ->
+                VodSummary(
+                    sourceId = entry.sourceId,
+                    sourceName = entry.sourceName,
+                    vodId = entry.vodId,
+                    name = entry.vodName,
+                    pic = entry.vodPic,
+                    remarks = entry.episodeName?.let { "看到 $it" },
+                )
+            }
+        // 没匹配上的分类不展示，两个都没有就是空结果
+        return buildList {
+            if (favorites.isNotEmpty()) {
+                add(
+                    SearchGroup(
+                        sourceId = LIBRARY_FAVORITE_ID,
+                        sourceName = "收藏",
+                        health = SourceHealth.OK,
+                        hits = favorites,
+                    ),
+                )
+            }
+            if (history.isNotEmpty()) {
+                add(
+                    SearchGroup(
+                        sourceId = LIBRARY_HISTORY_ID,
+                        sourceName = "历史",
+                        health = SourceHealth.OK,
+                        hits = history,
+                    ),
+                )
+            }
         }
     }
 
@@ -165,8 +294,11 @@ class SearchViewModel @Inject constructor(
         _uiState.update { it.copy(loadingMore = true) }
         viewModelScope.launch {
             val nextGroups = mutableListOf<SearchGroup>()
-            vodRepository.search(keyword, page = nextPage, sourceId = scopedSourceId)
-                .collect { nextGroups += it }
+            vodRepository.search(
+                keyword,
+                page = nextPage,
+                sourceId = state.currentSourceId ?: scopedSourceId,
+            ).collect { nextGroups += it }
             _uiState.update { current ->
                 val previous = current.groups.firstOrNull()
                 val loaded = nextGroups.firstOrNull { it.error == null }
@@ -211,5 +343,14 @@ class SearchViewModel @Inject constructor(
 
     fun clearHistory() {
         viewModelScope.launch { searchHistoryRepository.clear() }
+    }
+
+    private companion object {
+        /** 收藏、历史两组的虚拟源 id，避免和真实源冲突。 */
+        const val LIBRARY_FAVORITE_ID = -1001L
+        const val LIBRARY_HISTORY_ID = -1002L
+
+        /** 本地历史最多看这么多条，足够搜最近看过的影片。 */
+        const val LIBRARY_HISTORY_LIMIT = 200
     }
 }
