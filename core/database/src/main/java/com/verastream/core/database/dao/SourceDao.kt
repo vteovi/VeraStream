@@ -55,6 +55,10 @@ interface SourceDao {
     @Query("UPDATE sources SET jar_url = :jarUrl, ext = :ext WHERE id = :id")
     suspend fun updateJar(id: Long, jarUrl: String?, ext: String?)
 
+    /** 同步导入时整体修正源类型与爬虫配置（旧版本同步只传了接口地址）。 */
+    @Query("UPDATE sources SET type = :type, jar_url = :jarUrl, ext = :ext WHERE id = :id")
+    suspend fun updateTypeAndJar(id: Long, type: String, jarUrl: String?, ext: String?)
+
     @Query(
         "UPDATE sources SET health = :health, latency_ms = :latencyMs, " +
             "last_checked_at = :checkedAt, fail_count = :failCount WHERE id = :id",

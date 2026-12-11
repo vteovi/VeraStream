@@ -15,4 +15,7 @@ class JarDownloadManager @Inject constructor() {
 
     val downloads: StateFlow<Map<String, JarDownload>> =
         MutableStateFlow<Map<String, JarDownload>>(emptyMap()).asStateFlow()
+
+    /** Lite 版没有爬虫运行时，预热是空操作，保持与完整版一致的调用入口。 */
+    fun prefetch(raw: String, label: String) = Unit
 }

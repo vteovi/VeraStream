@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
@@ -87,6 +88,17 @@ class JarDownloadManager @Inject constructor(
             }.also { jobs[url] = it }
         }
         return job.await()
+    }
+
+    /**
+     * 后台预热 jar：立即返回，不阻塞调用方（例如设备同步导入完成后）。
+     * 下载进度照样进 [downloads]，真正使用时 [ensure] 会挂到同一个任务上。
+     */
+    fun prefetch(raw: String, label: String) {
+        val url = urlOf(raw)
+        if (url.isBlank() || !url.startsWith("http")) return
+        if (cached(raw) != null) return
+        scope.launch { ensure(raw, label) }
     }
 
     private fun download(raw: String, label: String): AppResult<File> {

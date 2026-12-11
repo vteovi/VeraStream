@@ -10,6 +10,8 @@ import com.verastream.core.database.entity.SourceEntity
 import com.verastream.core.database.entity.WatchHistoryEntity
 import com.verastream.core.datastore.RawPreference
 import com.verastream.core.datastore.SettingsRepository
+import com.verastream.core.model.SourceType
+import com.verastream.data.source.jar.JarDownloadManager
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.withContext
@@ -29,6 +31,7 @@ class SyncRepository @Inject constructor(
     private val favoriteDao: FavoriteDao,
     private val watchHistoryDao: WatchHistoryDao,
     private val settingsRepository: SettingsRepository,
+    private val jarDownloads: JarDownloadManager,
     private val dispatchers: AppDispatchers,
 ) {
 
@@ -112,11 +115,18 @@ class SyncRepository @Inject constructor(
         if (SyncScope.SOURCES in scopes) {
             val array = data.optJSONArray("sources") ?: JSONArray()
             var changed = 0
+            // 导入的爬虫 jar 统一在最后后台预热，避免阻塞同步流程
+            val jarPrefetches = linkedMapOf<String, String>()
             for (index in 0 until array.length()) {
                 if (isCancelled()) throw SyncCancelled()
                 val item = array.optJSONObject(index) ?: continue
                 val apiUrl = normalizeApiUrl(item.optString("apiUrl"))
                 if (apiUrl.isBlank()) continue
+                val type = runCatching {
+                    SourceType.valueOf(item.optString("type", SourceType.CMS.name))
+                }.getOrDefault(SourceType.CMS)
+                val jarUrl = item.optString("jarUrl").takeIf { it.isNotBlank() }
+                val ext = item.optString("ext").takeIf { it.isNotBlank() }
                 val existing = localByApiUrl[apiUrl]
                 if (existing == null) {
                     val newId = sourceDao.insert(
@@ -127,6 +137,9 @@ class SyncRepository @Inject constructor(
                             sortOrder = item.optInt("sortOrder", 0),
                             subscriptionName = item.optString("subscriptionName").takeIf { it.isNotBlank() },
                             createdAt = item.optLong("createdAt", System.currentTimeMillis()),
+                            type = type.name,
+                            jarUrl = jarUrl,
+                            ext = ext,
                         ),
                     )
                     if (newId > 0L) {
@@ -141,12 +154,19 @@ class SyncRepository @Inject constructor(
                         enabled = item.optBoolean("enabled", existing.enabled),
                         sortOrder = item.optInt("sortOrder", existing.sortOrder),
                     )
+                    // 旧版本同步只传了接口地址，这里顺手把类型、jar 与 ext 修正回来
+                    sourceDao.updateTypeAndJar(existing.id, type.name, jarUrl, ext)
                     remoteToLocalId[item.optLong("id")] = existing.id
                     changed++
+                }
+                if (type == SourceType.JAR && !jarUrl.isNullOrBlank()) {
+                    jarPrefetches[jarUrl] = item.optString("name").ifBlank { apiUrl }
                 }
                 onProgress(SyncScope.SOURCES, index + 1, array.length())
             }
             counts[SyncScope.SOURCES] = changed
+            // 爬虫源同步过来后自动下载 jar，对方设备不用再手动打开每个源触发下载
+            jarPrefetches.forEach { (jarUrl, label) -> jarDownloads.prefetch(jarUrl, label) }
             // 新增的源也要进索引，后面按接口地址匹配收藏时才能找到
             localByApiUrl = sourceDao.getAll().associateBy { it.apiUrl }
         }
@@ -279,6 +299,9 @@ class SyncRepository @Inject constructor(
         put("sortOrder", sortOrder)
         put("subscriptionName", subscriptionName ?: "")
         put("createdAt", createdAt)
+        put("type", type)
+        put("jarUrl", jarUrl ?: "")
+        put("ext", ext ?: "")
     }
 
     private fun FavoriteEntity.toJson(sourceApiUrl: String?): JSONObject = JSONObject().apply {
