@@ -1,5 +1,6 @@
 package com.verastream.data.source
 
+import com.verastream.core.model.Source
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
@@ -36,9 +37,9 @@ class SourceHealthChecker @Inject constructor(
     private val _state = MutableStateFlow(HealthCheckState())
     val state: StateFlow<HealthCheckState> = _state.asStateFlow()
 
-    /** 启动一次全量检测；已有检测在跑时忽略重复调用。 */
-    fun start() {
-        if (_state.value.running) return
+    /** 启动一次检测；[filter] 用来只检测一部分源，默认全部。已有检测在跑时忽略本次调用并返回 false。 */
+    fun start(filter: (Source) -> Boolean = { true }): Boolean {
+        if (_state.value.running) return false
         _state.update { it.copy(running = true, done = 0) }
         scope.launch {
             runCatching {
@@ -53,6 +54,7 @@ class SourceHealthChecker @Inject constructor(
                             )
                         }
                     },
+                    filter = filter,
                 )
             }
             _state.update {
@@ -63,5 +65,6 @@ class SourceHealthChecker @Inject constructor(
                 )
             }
         }
+        return true
     }
 }

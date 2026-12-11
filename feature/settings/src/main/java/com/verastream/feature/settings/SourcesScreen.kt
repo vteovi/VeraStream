@@ -24,6 +24,8 @@ import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NetworkCheck
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -224,6 +226,26 @@ fun SourcesScreen(
                                 onClick = {
                                     showMenu = false
                                     viewModel.checkAll()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("检测未检测的源") },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Search, contentDescription = null)
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    viewModel.checkUntested()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("检测不稳定和不可用的源") },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Refresh, contentDescription = null)
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    viewModel.checkUnhealthy()
                                 },
                             )
                             DropdownMenuItem(

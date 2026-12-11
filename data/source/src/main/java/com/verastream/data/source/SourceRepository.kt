@@ -230,8 +230,10 @@ class SourceRepository @Inject constructor(
     suspend fun checkAll(
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
         onChecking: (id: Long, checking: Boolean) -> Unit = { _, _ -> },
+        /** 只检测满足条件的源（例如未检测的、不稳定/不可用的）。 */
+        filter: (Source) -> Boolean = { true },
     ): Unit = withContext(dispatchers.io) {
-        val sources = sourceDao.getAll().map { it.toModel() }
+        val sources = sourceDao.getAll().map { it.toModel() }.filter(filter)
         val total = sources.size
         val finished = AtomicInteger(0)
         onProgress(0, total)

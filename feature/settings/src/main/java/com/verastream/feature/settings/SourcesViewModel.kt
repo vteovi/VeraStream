@@ -48,6 +48,9 @@ class SourcesViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(SourcesUiState())
     val uiState: StateFlow<SourcesUiState> = _uiState.asStateFlow()
 
+    /** 本轮检测涉及哪些源，用于结束时只统计这批结果。 */
+    private var checkTargets: Set<Long> = emptySet()
+
     init {
         viewModelScope.launch {
             sourceRepository.observeSources().collect { sources ->
@@ -68,10 +71,18 @@ class SourcesViewModel @Inject constructor(
                 val wasChecking = _uiState.value.checking
                 _uiState.update { state ->
                     val finishedMessage = if (wasChecking && !check.running) {
-                        // 结束后顺手报一下可用/不稳定/失效各多少，比只说一个总数有用
-                        val ok = state.sources.count { it.health == SourceHealth.OK }
-                        val unstable = state.sources.count { it.health == SourceHealth.DEGRADED }
-                        val dead = state.sources.count { it.health == SourceHealth.DEAD }
+                        // 结束后顺手报一下可用/不稳定/失效各多少，比只说一个总数有用；
+                        // 只检测一部分源时按这一批统计，不要把全量结果混进来
+                        val targets = checkTargets
+                        val scoped = if (targets.isEmpty()) {
+                            state.sources
+                        } else {
+                            state.sources.filter { it.id in targets }
+                        }
+                        val ok = scoped.count { it.health == SourceHealth.OK }
+                        val unstable = scoped.count { it.health == SourceHealth.DEGRADED }
+                        val dead = scoped.count { it.health == SourceHealth.DEAD }
+                        checkTargets = emptySet()
                         "检测完成：可用 $ok · 不稳定 $unstable · 不可用 $dead"
                     } else {
                         state.message
@@ -155,7 +166,32 @@ class SourcesViewModel @Inject constructor(
 
     /** 启动全量检测。任务在应用级作用域执行，离开页面也不会中断。 */
     fun checkAll() {
-        healthChecker.start()
+        startCheck("检测全部") { true }
+    }
+
+    /** 只检测还没检测过的源。 */
+    fun checkUntested() {
+        startCheck("没有未检测的源") { it.health == SourceHealth.UNKNOWN }
+    }
+
+    /** 只检测不稳定和不可用的源。 */
+    fun checkUnhealthy() {
+        startCheck("没有不稳定或不可用的源") {
+            it.health == SourceHealth.DEGRADED || it.health == SourceHealth.DEAD
+        }
+    }
+
+    private fun startCheck(emptyMessage: String, filter: (Source) -> Boolean) {
+        val targets = _uiState.value.sources.filter(filter)
+        if (targets.isEmpty()) {
+            _uiState.update { it.copy(message = emptyMessage) }
+            return
+        }
+        if (!healthChecker.start(filter)) {
+            _uiState.update { it.copy(message = "已有检测在进行中，请稍候") }
+            return
+        }
+        checkTargets = targets.map { it.id }.toSet()
     }
 
     fun checkOne(source: Source) {
