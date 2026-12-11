@@ -66,6 +66,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.verastream.core.model.Source
 import com.verastream.core.model.SourceHealth
 import com.verastream.core.model.SourceType
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -374,7 +377,71 @@ fun SourcesScreen(
                             onMoveTop = { viewModel.moveToTop(source.id) },
                         )
                     }
+                    item {
+                        SourcesSummary(sources = state.sources, lastCheckAt = state.lastCheckAt)
+                    }
                 }
+            }
+        }
+    }
+}
+
+/** 列表最下面的汇总卡：数量、开关状态、检测结果与来源类型。 */
+@Composable
+private fun SourcesSummary(sources: List<Source>, lastCheckAt: Long) {
+    val enabled = sources.count { it.enabled }
+    val ok = sources.count { it.health == SourceHealth.OK }
+    val degraded = sources.count { it.health == SourceHealth.DEGRADED }
+    val dead = sources.count { it.health == SourceHealth.DEAD }
+    val unknown = sources.count { it.health == SourceHealth.UNKNOWN }
+    val types = buildList {
+        sources.count { it.type == SourceType.CMS }.takeIf { it > 0 }?.let { add("采集站 $it") }
+        sources.count { it.type == SourceType.JAR }.takeIf { it > 0 }?.let { add("JAR 爬虫 $it") }
+        sources.count { it.type == SourceType.PYTHON }.takeIf { it > 0 }?.let { add("Python $it") }
+        sources.count { it.type == SourceType.JS }.takeIf { it > 0 }?.let { add("JS $it") }
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+        ),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "源统计",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "共 ${sources.size} 个源 · 已启用 $enabled · 已关闭 ${sources.size - enabled}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "可用 $ok · 不稳定 $degraded · 不可用 $dead · 未检测 $unknown",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (types.isNotEmpty()) {
+                Text(
+                    text = "类型：" + types.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (lastCheckAt > 0L) {
+                val time = remember(lastCheckAt) {
+                    SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(lastCheckAt))
+                }
+                Text(
+                    text = "上次检测：$time",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
