@@ -17,6 +17,7 @@ import com.verastream.core.model.SourceType
 import com.verastream.core.model.SubscriptionEntry
 import com.verastream.core.model.SubscriptionParseResult
 import com.verastream.data.source.jar.JarSourceClient
+import com.verastream.data.source.js.JsSourceClient
 import com.verastream.data.source.maccms.MacCmsClient
 import com.verastream.data.source.maccms.MacCmsUrl
 import com.verastream.data.source.py.PySourceClient
@@ -41,6 +42,7 @@ class SourceRepository @Inject constructor(
     private val client: MacCmsClient,
     private val jarClient: JarSourceClient,
     private val pyClient: PySourceClient,
+    private val jsClient: JsSourceClient,
     private val settingsRepository: SettingsRepository,
     private val subscriptionParser: SubscriptionParser,
     private val dispatchers: AppDispatchers,
@@ -58,9 +60,13 @@ class SourceRepository @Inject constructor(
         apiUrl: String,
         subscriptionName: String? = null,
     ): AppResult<Source> = withContext(dispatchers.io) {
-        // 直接贴 `.py` 地址时按 Python 源保存，不能按采集接口处理
-        val type = if (apiUrl.contains(".py")) SourceType.PYTHON else SourceType.CMS
-        val normalized = if (type == SourceType.PYTHON) apiUrl.trim() else normalizeApiUrl(apiUrl)
+        // 直接贴 `.py` / `.js` 地址时按脚本源保存，不能按采集接口处理
+        val type = when {
+            apiUrl.contains(".py") -> SourceType.PYTHON
+            isJsApi(apiUrl) -> SourceType.JS
+            else -> SourceType.CMS
+        }
+        val normalized = if (type == SourceType.CMS) normalizeApiUrl(apiUrl) else apiUrl.trim()
         when {
             normalized.isBlank() || !(normalized.startsWith("http://") || normalized.startsWith("https://")) ->
                 AppResult.Failure(DataError.Parse("接口地址需要以 http:// 或 https:// 开头"))
@@ -187,6 +193,10 @@ class SourceRepository @Inject constructor(
 
             SourceType.PYTHON -> withTimeoutOrNull(settings.readTimeoutMs + JAR_TIMEOUT_GRACE_MS) {
                 pyClient.homeContent(source)
+            } ?: AppResult.Failure(DataError.Timeout())
+
+            SourceType.JS -> withTimeoutOrNull(settings.readTimeoutMs + JAR_TIMEOUT_GRACE_MS) {
+                jsClient.homeContent(source)
             } ?: AppResult.Failure(DataError.Timeout())
 
             else -> client.fetch(source, MacCmsUrl.classes(source.apiUrl), settings)
@@ -326,17 +336,23 @@ class SourceRepository @Inject constructor(
                 skipped += SubscriptionParseResult.SkippedEntry(entry.name, "Lite 版不支持 Python 源")
                 return@forEach
             }
-            // 爬虫源的 api 是 `csp_Xxx` 类名或 `.py` 地址，不能按接口地址规则补斜杠
+            if (entry.type == SourceType.JS && !jsClient.isSupported) {
+                skipped += SubscriptionParseResult.SkippedEntry(entry.name, "当前设备不支持 JS 源")
+                return@forEach
+            }
+            // 爬虫源的 api 是 `csp_Xxx` 类名或脚本地址，不能按接口地址规则补斜杠
             val normalized = if (entry.type != SourceType.CMS) entry.api.trim() else normalizeApiUrl(entry.api)
             if (normalized.isBlank()) {
                 skipped += SubscriptionParseResult.SkippedEntry(entry.name, "接口地址为空")
                 return@forEach
             }
             // 脚本相对路径只有经订阅链接导入时才能按配置地址补全，粘贴 JSON 时无从推断
-            if (entry.type == SourceType.PYTHON && !normalized.startsWith("http")) {
+            if ((entry.type == SourceType.PYTHON || entry.type == SourceType.JS) &&
+                !normalized.startsWith("http")
+            ) {
                 skipped += SubscriptionParseResult.SkippedEntry(
                     entry.name,
-                    "Python 源是相对路径「$normalized」，请通过订阅链接重新导入",
+                    "${if (entry.type == SourceType.PYTHON) "Python" else "JS"} 源是相对路径「$normalized」，请通过订阅链接重新导入",
                 )
                 return@forEach
             }
@@ -373,8 +389,8 @@ class SourceRepository @Inject constructor(
                 if (entry.type == SourceType.JAR) {
                     sourceDao.updateJar(existing.id, jarUrl, entry.ext?.takeIf { it.isNotBlank() })
                 }
-                // Python 源没有 jar，只同步 ext
-                if (entry.type == SourceType.PYTHON) {
+                // Python / JS 源没有 jar，只同步 ext
+                if (entry.type == SourceType.PYTHON || entry.type == SourceType.JS) {
                     sourceDao.updateJar(existing.id, null, entry.ext?.takeIf { it.isNotBlank() })
                 }
                 updated++
@@ -405,6 +421,12 @@ class SourceRepository @Inject constructor(
         return host.removePrefix("www.").ifBlank { "未命名源" }
     }
 
+    /** 与订阅解析一致：`.js` 结尾或 `.js?xxx` 都算 JS 源。 */
+    private fun isJsApi(api: String): Boolean {
+        val lower = api.lowercase()
+        return lower.endsWith(".js") || JS_QUERY.containsMatchIn(lower)
+    }
+
     private companion object {
         const val DEAD_THRESHOLD = 3
 
@@ -416,5 +438,8 @@ class SourceRepository @Inject constructor(
 
         /** 爬虫检测在用户设置的读超时之上再宽限的时间，用来容纳 jar 下载与初始化。 */
         const val JAR_TIMEOUT_GRACE_MS = 10_000L
+
+        /** `.js?xxx` / `.js#xxx` 这类带参数的脚本地址。 */
+        val JS_QUERY = Regex("""\.js[?#]""")
     }
 }

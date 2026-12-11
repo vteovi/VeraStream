@@ -70,14 +70,14 @@ class SubscriptionImporter @Inject constructor(
     private fun hostOf(link: String): String =
         link.substringAfter("://", link).substringBefore('/').removePrefix("www.").ifBlank { link }
 
-    /** TVBox 配置里的爬虫 jar / Python 脚本常写成相对路径，要按配置文件自身的地址补全。 */
+    /** TVBox 配置里的爬虫 jar / Python / JS 脚本常写成相对路径，要按配置文件自身的地址补全。 */
     private fun resolveLocations(
         entries: List<SubscriptionEntry>,
         configUrl: String,
     ): List<SubscriptionEntry> = entries.map { entry ->
         when (entry.type) {
             SourceType.JAR -> entry.copy(jarUrl = resolveJar(entry.jarUrl, configUrl))
-            SourceType.PYTHON -> entry.copy(api = resolveUrl(entry.api, configUrl))
+            SourceType.PYTHON, SourceType.JS -> entry.copy(api = resolveUrl(entry.api, configUrl))
             else -> entry
         }
     }

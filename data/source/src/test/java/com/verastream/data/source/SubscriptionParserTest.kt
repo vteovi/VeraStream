@@ -42,7 +42,7 @@ class SubscriptionParserTest {
     }
 
     @Test
-    fun `TVBox 配置只提取苹果CMS 接口型的源`() {
+    fun `TVBox 配置提取采集接口与 JS 源`() {
         val raw = """
             {
               "sites": [
@@ -55,9 +55,35 @@ class SubscriptionParserTest {
         """.trimIndent()
 
         val result = (parser.parse(raw) as AppResult.Success).value
-        assertEquals(1, result.entries.size)
+        assertEquals(2, result.entries.size)
         assertEquals("CMS源", result.entries[0].name)
-        assertEquals(3, result.skipped.size)
+        // JS 源的 api 是脚本地址，相对路径交给订阅导入按配置地址补全
+        assertEquals(SourceType.JS, result.entries[1].type)
+        assertEquals("./js/豆瓣.js", result.entries[1].api)
+        assertEquals(2, result.skipped.size)
+    }
+
+    @Test
+    fun `TVBox 配置里的 js 脚本识别为 JS 源`() {
+        val raw = """
+            {
+              "sites": [
+                { "key": "js_A", "name": "JS源", "type": 3,
+                  "api": "https://a.example.com/js/drpy.js?ver=2",
+                  "ext": { "site": "https://a.example.com" } },
+                { "key": "js_B", "name": "普通采集", "type": 1,
+                  "api": "https://b.example.com/api.php/provide/vod/" }
+              ]
+            }
+        """.trimIndent()
+
+        val result = (parser.parse(raw) as AppResult.Success).value
+        assertEquals(2, result.entries.size)
+        assertEquals(SourceType.JS, result.entries[0].type)
+        assertEquals("https://a.example.com/js/drpy.js?ver=2", result.entries[0].api)
+        assertEquals("""{"site":"https://a.example.com"}""", result.entries[0].ext)
+        assertEquals(SourceType.CMS, result.entries[1].type)
+        assertEquals(0, result.skipped.size)
     }
 
     @Test

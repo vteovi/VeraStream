@@ -379,6 +379,7 @@ private fun SourceCard(
                     text = when (source.type) {
                         SourceType.JAR -> "爬虫 · ${source.apiUrl}"
                         SourceType.PYTHON -> "Python · ${source.apiUrl}"
+                        SourceType.JS -> "JS · ${source.apiUrl}"
                         SourceType.CMS -> source.apiUrl
                     },
                     style = MaterialTheme.typography.labelSmall,

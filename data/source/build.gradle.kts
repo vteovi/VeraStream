@@ -46,6 +46,8 @@ dependencies {
     "fullImplementation"(project(":thirdparty:catvod"))
     // Python 源运行时（Chaquopy + CPython），只有完整版打包
     "fullImplementation"(project(":thirdparty:chaquo"))
+    // JS 源运行时（QuickJS + drpy），两个版本都支持
+    implementation(project(":thirdparty:js"))
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)

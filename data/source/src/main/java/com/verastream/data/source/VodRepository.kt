@@ -24,6 +24,7 @@ import com.verastream.core.model.VodSummary
 import com.verastream.core.network.HttpEngine
 import com.verastream.data.source.jar.JarPlayback
 import com.verastream.data.source.jar.JarSourceClient
+import com.verastream.data.source.js.JsSourceClient
 import com.verastream.data.source.maccms.MacCmsClient
 import com.verastream.data.source.maccms.MacCmsPage
 import com.verastream.data.source.maccms.MacCmsPlayUrlParser
@@ -66,6 +67,7 @@ class VodRepository @Inject constructor(
     private val client: MacCmsClient,
     private val jarClient: JarSourceClient,
     private val pyClient: PySourceClient,
+    private val jsClient: JsSourceClient,
     private val http: HttpEngine,
     private val sourceRepository: SourceRepository,
     private val settingsRepository: SettingsRepository,
@@ -97,7 +99,7 @@ class VodRepository @Inject constructor(
 
     /** 详情页海报：爬虫源优先用列表里那张，避免详情接口返回广告图。 */
     private fun preferredPoster(source: Source, summary: VodSummary): VodSummary {
-        if (source.type != SourceType.PYTHON && source.type != SourceType.JAR) return summary
+        if (source.type == SourceType.CMS) return summary
         val listPic = listPosters["${source.id}|${summary.vodId}"]?.takeIf { it.isNotBlank() }
             ?: return summary
         return if (listPic == summary.pic) summary else summary.copy(pic = listPic)
@@ -332,6 +334,7 @@ class VodRepository @Inject constructor(
         val result = when (source.type) {
             SourceType.PYTHON -> pyClient.detailContent(source, vodId)
             SourceType.JAR -> jarClient.detailContent(source, vodId)
+            SourceType.JS -> jsClient.detailContent(source, vodId)
             else -> client.fetch(
                 source = source,
                 url = MacCmsUrl.detail(source.apiUrl, vodId),
@@ -420,6 +423,7 @@ class VodRepository @Inject constructor(
         if (source != null && source.type != SourceType.CMS) {
             val result = when (source.type) {
                 SourceType.PYTHON -> pyClient.playback(source, line.name, episode.url)
+                SourceType.JS -> jsClient.playback(source, line.name, episode.url)
                 else -> jarClient.playback(source, line.name, episode.url)
             }
             val playback = (result as? AppResult.Success<JarPlayback?>)?.value
@@ -527,6 +531,7 @@ class VodRepository @Inject constructor(
         when (source.type) {
             SourceType.JAR -> jarClient.homeContent(source)
             SourceType.PYTHON -> pyClient.homeContent(source)
+            SourceType.JS -> jsClient.homeContent(source)
             else -> client.fetch(source, MacCmsUrl.classes(source.apiUrl), settings)
         }
 
@@ -551,6 +556,12 @@ class VodRepository @Inject constructor(
                 homePage(page) { pyClient.homeContent(source) }
             } else {
                 pyClient.categoryContent(source, typeId, page)
+            }
+
+            SourceType.JS -> return if (typeId.isNullOrBlank()) {
+                homePage(page) { jsClient.homeContent(source) }
+            } else {
+                jsClient.categoryContent(source, typeId, page)
             }
 
             else -> Unit
@@ -585,6 +596,7 @@ class VodRepository @Inject constructor(
         when (source.type) {
             SourceType.JAR -> return jarClient.searchContent(source, keyword, page)
             SourceType.PYTHON -> return pyClient.searchContent(source, keyword, page)
+            SourceType.JS -> return jsClient.searchContent(source, keyword, page)
             else -> Unit
         }
         val primary = client.fetch(

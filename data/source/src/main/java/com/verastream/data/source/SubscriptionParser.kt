@@ -120,7 +120,7 @@ class SubscriptionParser @Inject constructor() {
                 name = name,
                 api = api,
                 enabled = enabled,
-                type = if (api.contains(".py")) SourceType.PYTHON else SourceType.CMS,
+                type = sourceTypeOf(api),
             )
         }
         return dedupe(SubscriptionParseResult(entries, skipped))
@@ -141,7 +141,7 @@ class SubscriptionParser @Inject constructor() {
                 name = name,
                 api = api,
                 enabled = obj.bool("enabled") ?: true,
-                type = if (api.contains(".py")) SourceType.PYTHON else SourceType.CMS,
+                type = sourceTypeOf(api),
             )
         }
         return dedupe(SubscriptionParseResult(entries, skipped))
@@ -157,6 +157,19 @@ class SubscriptionParser @Inject constructor() {
             val type = obj.int("type") ?: 0
             val api = obj.str("api").orEmpty()
             val jar = obj.str("jar").orEmpty().ifBlank { rootJar }
+
+            // TVBox 的 JS 爬虫源（drpy）：api 直接指向 `.js` 脚本，ext 是站点参数。
+            // 与 Python 源一样，多仓配置里常写相对路径（`./js/xxx.js`），由导入层按配置地址补全
+            if (isJsApi(api)) {
+                entries += SubscriptionEntry(
+                    name = name,
+                    api = api,
+                    enabled = true,
+                    type = SourceType.JS,
+                    ext = extText(obj["ext"]),
+                )
+                return@forEach
+            }
 
             // TVBox 的 Java 爬虫源：api 是 `csp_Xxx` 类名，jar 是爬虫包，ext 是站点参数。
             // 其中 csp_MacCmsApi / csp_AppYsV2 这类爬虫的 ext 本身就是该站的采集接口，
@@ -249,6 +262,19 @@ class SubscriptionParser @Inject constructor() {
         else -> null
     }
 
+    /** 按 api 形态判断源类型：`.py` → Python，`.js`（含查询串）→ JS，其余按采集站。 */
+    private fun sourceTypeOf(api: String): SourceType = when {
+        api.contains(".py") -> SourceType.PYTHON
+        isJsApi(api) -> SourceType.JS
+        else -> SourceType.CMS
+    }
+
+    /** TVBox 判定 JS 源的规则：以 `.js` 结尾，或 `.js` 后面跟查询串。 */
+    private fun isJsApi(api: String): Boolean {
+        val lower = api.lowercase()
+        return lower.endsWith(".js") || JS_QUERY.containsMatchIn(lower)
+    }
+
     /** 多仓里指向其它配置的地址。 */
     private fun collectSubscriptionUrls(root: JsonObject): List<String> {
         val result = LinkedHashSet<String>()
@@ -297,11 +323,12 @@ class SubscriptionParser @Inject constructor() {
     private fun dedupe(result: SubscriptionParseResult): SubscriptionParseResult {
         val seen = mutableSetOf<String>()
         val entries = result.entries.filter { entry ->
-            // 爬虫源按「类名 + jar」去重，不同 jar 可以有同名的 csp_Xxx
-            val key = if (entry.type == SourceType.JAR) {
-                entry.api.trim() + "|" + entry.jarUrl.orEmpty().trim()
-            } else {
-                normalizeApiUrl(entry.api)
+            // 爬虫源按「类名 + jar」去重，不同 jar 可以有同名的 csp_Xxx；
+            // 脚本源（Python / JS）按原始地址去重，不能按采集接口补斜杠 / 去查询串
+            val key = when (entry.type) {
+                SourceType.JAR -> entry.api.trim() + "|" + entry.jarUrl.orEmpty().trim()
+                SourceType.PYTHON, SourceType.JS -> entry.api.trim()
+                else -> normalizeApiUrl(entry.api)
             }
             if (key.isBlank() || !seen.add(key)) return@filter false
             true
@@ -333,5 +360,8 @@ class SubscriptionParser @Inject constructor() {
         val EXT_KEYS = listOf("url", "api", "extend", "siteUrl", "site", "baseUrl", "base_url")
         val URL_KEYS = listOf("urls", "subs", "subscriptions")
         val ASSET_PATTERN = Regex("""\.(?:json|txt|js|mjs|ya?ml)(?:[?#]|$)""")
+
+        /** `.js?xxx` / `.js#xxx` 这类带参数的脚本地址。 */
+        val JS_QUERY = Regex("""\.js[?#]""")
     }
 }
