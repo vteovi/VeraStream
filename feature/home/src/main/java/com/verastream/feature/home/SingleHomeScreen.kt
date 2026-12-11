@@ -124,6 +124,7 @@ fun SingleHomeScreen(
                         sources = state.enabledSources,
                         current = state.singleSource,
                         onSelect = viewModel::selectSingleSource,
+                        onDisable = { viewModel.disableSource(it.id) },
                         onManage = onOpenSources,
                     )
                 },
@@ -546,12 +547,14 @@ private fun LoadMoreRetry(onLoadMore: () -> Unit) {
     )
 }
 
-/** 顶栏的源切换下拉：显示当前源名，展开列出所有启用的源。 */
+/** 顶栏的源切换下拉：显示当前源名，展开列出所有启用的源；长按某一项直接关闭该源。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SourceSelector(
     sources: List<Source>,
     current: Source?,
     onSelect: (Long) -> Unit,
+    onDisable: (Source) -> Unit,
     onManage: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -575,26 +578,43 @@ private fun SourceSelector(
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             sources.forEach { source ->
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = source.name,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                // DropdownMenuItem 只支持点按，这里自己排一行以支持长按关闭
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .combinedClickable(
+                            onClick = {
+                                expanded = false
+                                onSelect(source.id)
+                            },
+                            onLongClick = {
+                                expanded = false
+                                onDisable(source)
+                            },
                         )
-                    },
-                    trailingIcon = {
-                        if (source.id == current?.id) {
-                            Icon(Icons.Filled.Check, contentDescription = "当前源")
-                        }
-                    },
-                    onClick = {
-                        expanded = false
-                        onSelect(source.id)
-                    },
-                )
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = source.name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (source.id == current?.id) {
+                        Icon(Icons.Filled.Check, contentDescription = "当前源")
+                    }
+                }
             }
             HorizontalDivider()
+            Text(
+                text = "长按列表里的源可关闭",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
             DropdownMenuItem(
                 text = { Text("管理源…") },
                 onClick = {

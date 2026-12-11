@@ -34,6 +34,7 @@ import com.verastream.data.source.maccms.cleanDescription
 import com.verastream.data.source.maccms.toSummary
 import com.verastream.data.source.maccms.toVodPage
 import com.verastream.data.source.py.PySourceClient
+import java.net.URI
 import java.util.Collections
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -101,6 +102,44 @@ class VodRepository @Inject constructor(
             ?: return summary
         return if (listPic == summary.pic) summary else summary.copy(pic = listPic)
     }
+
+    /**
+     * 爬虫 / 规则源（js 规则源尤其常见）返回的海报常是相对路径或省了协议头，
+     * 直接交给图片库是加载不出来的，这里按站点地址补全成完整 URL。
+     */
+    private fun fixedPoster(source: Source, pic: String?): String? {
+        val raw = pic?.trim().orEmpty()
+        if (raw.isEmpty()) return pic
+        if (raw.startsWith("http://") || raw.startsWith("https://") || raw.startsWith("data:")) {
+            return raw
+        }
+        val base = siteOrigin(source) ?: return raw
+        return when {
+            raw.startsWith("//") -> "https:$raw"
+            raw.startsWith("/") -> base + raw
+            else -> "$base/$raw"
+        }
+    }
+
+    /** 站点根地址：爬虫源优先看 ext（通常就是站点地址），否则退回接口地址。 */
+    private fun siteOrigin(source: Source): String? {
+        val url = source.ext?.takeIf { it.startsWith("http") } ?: source.apiUrl
+        if (!url.startsWith("http")) return null
+        return runCatching {
+            val uri = URI(url)
+            buildString {
+                append(uri.scheme).append("://").append(uri.host)
+                if (uri.port > 0) append(':').append(uri.port)
+            }
+        }.getOrNull()
+    }
+
+    /** 把一页影片的海报地址都补全。 */
+    private fun fixVodPics(source: Source, vods: List<MacCmsVod>): List<MacCmsVod> =
+        vods.map { vod ->
+            val fixed = fixedPoster(source, vod.pic)
+            if (fixed == vod.pic) vod else vod.copy(pic = fixed)
+        }
 
     /**
      * 首页渐进式加载：先发出占位行，每个源拉完立刻推一次，
@@ -181,10 +220,11 @@ class VodRepository @Inject constructor(
         return when (val result = fetchListPage(source, settings, typeId = null, page = 1)) {
             is AppResult.Success -> {
                 sourceRepository.recordOutcome(source, true, System.currentTimeMillis() - startedAt)
-                rememberListPosters(source, result.value.vods)
+                val vods = fixVodPics(source, result.value.vods)
+                rememberListPosters(source, vods)
                 SourceFeed(
                     source = source,
-                    items = result.value.vods.distinctBy { it.vodId }
+                    items = vods.distinctBy { it.vodId }
                         .take(limitPerSource)
                         .map { it.toSummary(source) },
                 )
@@ -258,8 +298,9 @@ class VodRepository @Inject constructor(
         when (result) {
             is AppResult.Success -> {
                 sourceRepository.recordOutcome(source, true)
-                rememberListPosters(source, result.value.vods)
-                val vodPage = result.value.toVodPage(source)
+                val vods = fixVodPics(source, result.value.vods)
+                rememberListPosters(source, vods)
+                val vodPage = result.value.copy(vods = vods).toVodPage(source)
                 // 第一页顺手存进分类缓存，下次进页面先拿它铺海报
                 if (page == 1) browseCache.write(sourceId, typeId, vodPage.items, vodPage.hasNextPage)
                 AppResult.Success(vodPage)
@@ -309,7 +350,10 @@ class VodRepository @Inject constructor(
                     origin = originOf(source.apiUrl),
                 )
                 val detail = VodDetail(
-                    summary = preferredPoster(source, vod.toSummary(source)),
+                    summary = preferredPoster(
+                        source,
+                        vod.copy(pic = fixedPoster(source, vod.pic)).toSummary(source),
+                    ),
                     director = vod.director,
                     actors = vod.actor,
                     content = cleanDescription(vod.content),
@@ -449,12 +493,13 @@ class VodRepository @Inject constructor(
                     when (result) {
                         is AppResult.Success -> {
                             sourceRepository.recordOutcome(source, true)
-                            rememberListPosters(source, result.value.vods)
+                            val vods = fixVodPics(source, result.value.vods)
+                            rememberListPosters(source, vods)
                             SearchGroup(
                                 sourceId = source.id,
                                 sourceName = source.name,
                                 health = source.health,
-                                hits = result.value.vods.distinctBy { it.vodId }
+                                hits = vods.distinctBy { it.vodId }
                                     .map { it.toSummary(source) },
                                 page = result.value.page,
                                 pageCount = result.value.pageCount,

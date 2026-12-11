@@ -174,6 +174,11 @@ class HomeViewModel @Inject constructor(
         loadSingle(sourceId)
     }
 
+    /** 顶栏源下拉里长按：直接关闭这个源，方便快速筛掉不能用的源。 */
+    fun disableSource(sourceId: Long) {
+        viewModelScope.launch { sourceRepository.setEnabled(sourceId, false) }
+    }
+
     /** 切换当前源的海报展示方式（与分类页共用同一份设置）。 */
     fun setLayout(layoutName: String) {
         val sourceId = _uiState.value.singleSourceId
