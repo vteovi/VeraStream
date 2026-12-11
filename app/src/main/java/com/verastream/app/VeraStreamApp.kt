@@ -14,7 +14,9 @@ import com.verastream.data.source.jar.SourceCrashMarker
 import com.verastream.data.source.jar.SpiderCrashGuard
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
@@ -48,6 +50,8 @@ class VeraStreamApp : Application(), SingletonImageLoader.Factory {
         }
         // 第三方爬虫线程出错时不要把整个 App 带走
         SpiderCrashGuard.install()
+        // 旧版本同步把爬虫源地址补了斜杠，启动后静默修正，避免源能下载 jar 却没有数据
+        CoroutineScope(Dispatchers.IO).launch { sourceRepository.repairLegacySourceTypes() }
         // 上次进程是被某个第三方源（多为 Python 爬虫）带走的：先关掉它再进界面，
         // 否则首页加载同一个源会一直闪退
         crashMarker.consume()?.let { crashed ->

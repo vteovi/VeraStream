@@ -55,6 +55,33 @@ class SourceRepository @Inject constructor(
         sourceDao.getById(id)?.toModel()
     }
 
+    /**
+     * 修正历史数据里被错误归一化的爬虫源。
+     *
+     * 旧版本设备同步会把 `csp_Xxx` 补成 `csp_Xxx/`、把 `.py`/`.js` 脚本地址末尾补斜杠，
+     * 导致 jar 下载了却找不到爬虫入口、脚本地址失效，表现为「源里没有数据」。
+     * 启动时静默修一次，避免用户必须重新同步才能用。
+     */
+    suspend fun repairLegacySourceTypes() = withContext(dispatchers.io) {
+        sourceDao.getAll().forEach { entity ->
+            val stored = runCatching { SourceType.valueOf(entity.type) }
+                .getOrDefault(SourceType.CMS)
+            val raw = entity.apiUrl.trim()
+            val trimmed = raw.trimEnd('/')
+            val inferred = when {
+                stored != SourceType.CMS -> stored
+                raw.startsWith("csp_") -> SourceType.JAR
+                trimmed.endsWith(".py") || trimmed.contains(".py?") -> SourceType.PYTHON
+                trimmed.endsWith(".js") || JS_QUERY.containsMatchIn(trimmed.lowercase()) -> SourceType.JS
+                else -> SourceType.CMS
+            }
+            val fixedApi = if (inferred == SourceType.CMS) entity.apiUrl else trimmed
+            if (inferred != stored || fixedApi != entity.apiUrl) {
+                sourceDao.update(entity.copy(type = inferred.name, apiUrl = fixedApi))
+            }
+        }
+    }
+
     suspend fun addSource(
         name: String,
         apiUrl: String,

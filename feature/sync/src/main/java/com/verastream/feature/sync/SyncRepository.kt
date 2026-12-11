@@ -1,5 +1,7 @@
 package com.verastream.feature.sync
 
+import android.content.Context
+import android.util.Base64
 import com.verastream.core.common.AppDispatchers
 import com.verastream.core.common.normalizeApiUrl
 import com.verastream.core.database.dao.FavoriteDao
@@ -12,6 +14,9 @@ import com.verastream.core.datastore.RawPreference
 import com.verastream.core.datastore.SettingsRepository
 import com.verastream.core.model.SourceType
 import com.verastream.data.source.jar.JarDownloadManager
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
+import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.withContext
@@ -27,6 +32,7 @@ import org.json.JSONObject
  */
 @Singleton
 class SyncRepository @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val sourceDao: SourceDao,
     private val favoriteDao: FavoriteDao,
     private val watchHistoryDao: WatchHistoryDao,
@@ -42,9 +48,17 @@ class SyncRepository @Inject constructor(
         val data = JSONObject()
 
         if (SyncScope.SOURCES in scopes) {
+            // 已下载的爬虫程序（jar / Python 脚本）一起打包过去，对端不用再联网下载
+            var attachmentBudget = MAX_TOTAL_ATTACHMENT_BYTES
             data.put(
                 "sources",
-                JSONArray().apply { sources.forEach { put(it.toJson()) } },
+                JSONArray().apply {
+                    sources.forEach { source ->
+                        val item = source.toJson()
+                        attachmentBudget -= attachSpiderFile(source, item, attachmentBudget)
+                        put(item)
+                    }
+                },
             )
         }
         if (SyncScope.FAVORITES in scopes) {
@@ -130,6 +144,8 @@ class SyncRepository @Inject constructor(
                 if (apiUrl.isBlank()) continue
                 val jarUrl = item.optString("jarUrl").takeIf { it.isNotBlank() }
                 val ext = item.optString("ext").takeIf { it.isNotBlank() }
+                val jarData = item.optString("jarFile").takeIf { it.isNotBlank() }
+                val scriptData = item.optString("scriptFile").takeIf { it.isNotBlank() }
                 val existing = localByApiUrl[sourceKey(apiUrl)]
                 if (existing == null) {
                     val newId = sourceDao.insert(
@@ -161,6 +177,17 @@ class SyncRepository @Inject constructor(
                     sourceDao.updateTypeAndJar(existing.id, type.name, jarUrl, ext)
                     remoteToLocalId[item.optLong("id")] = existing.id
                     changed++
+                }
+                // 对方带了爬虫程序本体就直接落盘，后面的预热会因为已有缓存而跳过下载
+                if (type == SourceType.JAR && jarData != null && !jarUrl.isNullOrBlank()) {
+                    val target = jarCacheFile(jarUrl)
+                    if (writeAttachment(target, jarData)) {
+                        // Android 14 起 DexClassLoader 拒绝加载可写的 dex
+                        runCatching { if (!target.setReadOnly()) target.setWritable(false, false) }
+                    }
+                }
+                if (type == SourceType.PYTHON && scriptData != null) {
+                    writeAttachment(scriptCacheFile(apiUrl), scriptData)
                 }
                 if (type == SourceType.JAR && !jarUrl.isNullOrBlank()) {
                     jarPrefetches[jarUrl] = item.optString("name").ifBlank { apiUrl }
@@ -295,11 +322,98 @@ class SyncRepository @Inject constructor(
     }
 
     /**
-     * 源匹配键：去掉首尾空白与末尾斜杠。
-     * 爬虫源的 `csp_Xxx` 类名不能补斜杠，旧版本同步过的数据末尾可能多一个 `/`，
-     * 用这个键能把它和正确地址认成同一个源并顺手修正。
+     * 源匹配键。
+     *
+     * 采集站地址按接口规则归一化过，这里只去掉末尾斜杠；
+     * 爬虫类名（`csp_Xxx`）和 `.py`/`.js` 脚本地址要额外忽略查询串，
+     * 旧版本同步时查询串被丢掉了，用这个键才能把坏条目认回来并修正。
      */
-    private fun sourceKey(apiUrl: String): String = apiUrl.trim().trimEnd('/')
+    private fun sourceKey(apiUrl: String): String {
+        val raw = apiUrl.trim()
+        val path = raw.substringBefore('?').substringBefore('#')
+        val isSpider = raw.startsWith("csp_") ||
+            path.endsWith(".py", ignoreCase = true) ||
+            path.endsWith(".js", ignoreCase = true)
+        return (if (isSpider) path else raw).trimEnd('/')
+    }
+
+    /**
+     * 把本机已下载的爬虫程序（jar / Python 脚本）附在源条目里一起传过去。
+     * 返回占用的字节数；没有缓存或超出本次同步的附件预算时返回 0，
+     * 对端会退回按 URL 自行下载。
+     */
+    private fun attachSpiderFile(source: SourceEntity, item: JSONObject, budget: Long): Long {
+        if (budget <= 0L) return 0L
+        val isJar = source.type == SourceType.JAR.name
+        val file = when {
+            isJar -> source.jarUrl?.takeIf { it.isNotBlank() }?.let(::cachedJarFile)
+            source.type == SourceType.PYTHON.name -> cachedScriptFile(source.apiUrl)
+            else -> null
+        } ?: return 0L
+        if (file.length() <= 0L ||
+            file.length() > budget ||
+            file.length() > MAX_SINGLE_ATTACHMENT_BYTES
+        ) {
+            return 0L
+        }
+        val bytes = runCatching { file.readBytes() }.getOrNull() ?: return 0L
+        item.put(
+            if (isJar) "jarFile" else "scriptFile",
+            Base64.encodeToString(bytes, Base64.NO_WRAP),
+        )
+        return bytes.size.toLong()
+    }
+
+    private fun cachedJarFile(jarUrl: String): File? {
+        val url = jarUrl.substringBefore(";md5;").trim()
+        if (url.isEmpty()) return null
+        val file = jarCacheFile(jarUrl)
+        if (!file.isFile) return null
+        // 与下载器一致的校验：地址里带 md5 时，文件内容必须对得上
+        val expected = jarUrl.substringAfter(";md5;", "").trim()
+        if (expected.isNotEmpty() &&
+            !md5(file.readBytes()).equals(expected, ignoreCase = true)
+        ) {
+            return null
+        }
+        return file
+    }
+
+    private fun cachedScriptFile(apiUrl: String): File? {
+        val api = apiUrl.trim()
+        if (!api.startsWith("http://") && !api.startsWith("https://")) return null
+        return scriptCacheFile(api).takeIf { it.isFile && it.length() > 0L }
+    }
+
+    private fun writeAttachment(target: File, base64: String): Boolean {
+        return runCatching {
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            if (bytes.isEmpty()) return@runCatching false
+            target.parentFile?.mkdirs()
+            val temp = File(target.parentFile, target.name + ".part")
+            temp.writeBytes(bytes)
+            if (target.exists()) target.delete()
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+                temp.delete()
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun jarCacheFile(jarUrl: String): File =
+        File(cacheDir(JAR_DIR), md5(jarUrl.substringBefore(";md5;").trim().toByteArray()) + ".jar")
+
+    private fun scriptCacheFile(apiUrl: String): File =
+        File(cacheDir(PY_DIR), md5(apiUrl.trim().toByteArray()) + ".py")
+
+    private fun cacheDir(name: String): File =
+        File(context.filesDir, name).apply { if (!exists()) mkdirs() }
+
+    /** 与爬虫缓存命名保持一致：地址的 MD5（小写 32 位）。 */
+    private fun md5(bytes: ByteArray): String = MessageDigest.getInstance("MD5")
+        .digest(bytes)
+        .joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
 
     private fun SourceEntity.toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -343,5 +457,15 @@ class SyncRepository @Inject constructor(
     private companion object {
         /** 协议版本，将来字段变化时用来判断兼容性。 */
         const val PROTOCOL_VERSION = 1
+
+        /** 爬虫缓存目录，与 JarDownloadManager / PySourceClient 保持一致。 */
+        const val JAR_DIR = "jar"
+        const val PY_DIR = "py"
+
+        /** 单个附件上限，过大的 jar 不塞进同步 JSON，交给对端按 URL 下载。 */
+        const val MAX_SINGLE_ATTACHMENT_BYTES = 8L * 1024 * 1024
+
+        /** 一次同步最多带多少字节的爬虫程序，避免 JSON 过大把内存撑爆。 */
+        const val MAX_TOTAL_ATTACHMENT_BYTES = 48L * 1024 * 1024
     }
 }
