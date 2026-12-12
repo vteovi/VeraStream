@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -62,6 +63,21 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    // 版本信息只在这里展示一次：应用名 + versionName + versionCode，方便确认当前装的是哪个分支的包
+    val appVersionLabel = remember {
+        runCatching {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            val appName = context.applicationInfo.loadLabel(context.packageManager).toString()
+            val code = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+            "$appName ${info.versionName}（$code）"
+        }.getOrDefault("VeraStream")
+    }
     var showUaDialog by remember { mutableStateOf(false) }
     var showRefererDialog by remember { mutableStateOf(false) }
     var maxSearchInput by remember(settings.maxSearchSources) {
@@ -345,6 +361,21 @@ fun SettingsScreen(
                     value = "局域网内与另一台设备互传视频源、配置、收藏与播放记录",
                     onClick = onOpenSync,
                 )
+            }
+
+            item { HorizontalDivider() }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "版本信息",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = appVersionLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
             }
 
             item { HorizontalDivider() }
