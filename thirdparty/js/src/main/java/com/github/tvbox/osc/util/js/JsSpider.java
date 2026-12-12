@@ -10,6 +10,7 @@ import com.whl.quickjs.wrapper.JSUtils;
 import com.whl.quickjs.wrapper.QuickJSContext;
 import com.whl.quickjs.wrapper.UriUtil;
 
+import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -41,6 +42,8 @@ public class JsSpider {
     private final String key;
     private final String api;
     private boolean cat;
+    /** 最近的控制台输出：脚本只返回空结果时，把它附到错误提示里方便定位。 */
+    private final ArrayDeque<String> consoleLogs = new ArrayDeque<>();
 
     public JsSpider(Context context, String key, String api) throws Exception {
         FileUtils.init(context);
@@ -116,9 +119,15 @@ public class JsSpider {
         return (String) call("play", flag, id, array);
     }
 
+    /** 最近的脚本控制台输出（旧到新），出错时拼到提示里。 */
+    public String logsText() {
+        synchronized (consoleLogs) {
+            return String.join("\n", consoleLogs);
+        }
+    }
+
     /** 取消脚本发出的网络请求，切换源 / 退出搜索时调用。 */
-    public void cancelByTag() {
-        Connect.cancelByTag("js_okhttp_tag");
+    public void cancelByTag() {        Connect.cancelByTag("js_okhttp_tag");
     }
 
     public void destroy() {
@@ -210,7 +219,13 @@ public class JsSpider {
                 return UriUtil.resolve(moduleBaseName, moduleName);
             }
         });
-        ctx.setConsole(s -> LOG.i("QuJs " + s));
+        ctx.setConsole(s -> {
+            LOG.i("QuJs " + s);
+            synchronized (consoleLogs) {
+                consoleLogs.addLast(s);
+                if (consoleLogs.size() > 60) consoleLogs.removeFirst();
+            }
+        });
 
         ctx.getGlobalObject().bind(new Global(executor));
 

@@ -90,13 +90,15 @@ class JsSourceClient @Inject constructor(
         is AppResult.Success -> runCatching { TvBoxJson.parsePage(result.value) }.fold(
             onSuccess = { page ->
                 if (page.vods.isEmpty() && page.classes.isEmpty()) {
-                    AppResult.Failure(DataError.Empty("「${source.name}」没有返回内容"))
+                    AppResult.Failure(DataError.Empty(withLogs(source, "「${source.name}」没有返回内容")))
                 } else {
                     AppResult.Success(page)
                 }
             },
             onFailure = {
-                AppResult.Failure(DataError.Parse("JS 源返回的数据无法解析：${it.message.orEmpty()}"))
+                AppResult.Failure(
+                    DataError.Parse(withLogs(source, "JS 源返回的数据无法解析：${it.message.orEmpty()}")),
+                )
             },
         )
     }
@@ -125,12 +127,14 @@ class JsSourceClient @Inject constructor(
             } catch (t: Throwable) {
                 // 脚本把实例搞坏了，下次重新加载
                 evict(spider)
-                return@withContext AppResult.Failure(DataError.Unknown(t.message ?: "JS 源执行出错"))
+                return@withContext AppResult.Failure(
+                    DataError.Unknown(withLogs(source, t.message ?: "JS 源执行出错")),
+                )
             } finally {
                 SpiderCrashGuard.exit()
             }
             if (json.isNullOrBlank()) {
-                AppResult.Failure(DataError.Empty("「${source.name}」没有返回内容"))
+                AppResult.Failure(DataError.Empty(withLogs(source, "「${source.name}」没有返回内容")))
             } else {
                 AppResult.Success(json)
             }
@@ -170,5 +174,14 @@ class JsSourceClient @Inject constructor(
     private fun evict(spider: JsSpider) {
         spiders.entries.removeAll { it.value === spider }
         runCatching { spider.destroy() }
+    }
+
+    /** 把脚本最近的控制台输出附在错误提示后面，规则本身报错时能直接看到原因。 */
+    private fun withLogs(source: Source, message: String): String {
+        val cacheKey = MD5.encode(source.apiUrl.trim()) + "|" + source.ext.orEmpty()
+        val logs = spiders[cacheKey]?.let { runCatching { it.logsText() }.getOrNull() }.orEmpty().trim()
+        if (logs.isBlank()) return message
+        val tail = if (logs.length > 600) logs.takeLast(600) else logs
+        return "$message\n脚本日志：$tail"
     }
 }

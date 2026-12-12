@@ -76,7 +76,7 @@ fun DataError.toDisplayText(): String = when (this) {
     // 有具体原因时优先显示（例如播放失败的错误码），不要一律吞成"无法解析"
     is DataError.Parse -> message ?: "源站返回的数据无法解析"
     is DataError.Unsupported -> message ?: "该源使用了暂不支持的接口格式"
-    is DataError.Empty -> "没有找到相关内容"
+    is DataError.Empty -> message ?: "没有找到相关内容"
     is DataError.SourceDead -> "该源已多次失败，暂时不可用"
     is DataError.Unknown -> message ?: "发生未知错误"
 }
