@@ -103,7 +103,16 @@ public class JsSpider {
     }
 
     public String detailContent(List<String> ids) throws Exception {
-        return (String) call("detail", ids.get(0));
+        Object result = call("detail", ids.get(0));
+        if (result == null) {
+            // 详情拿不到时把爬虫实际暴露的方法名带出来：可以区分「没有 detail 方法」和「方法返回 undefined」
+            String keys = submit(() -> {
+                Object value = ctx.evaluate("Object.keys(globalThis.__JS_SPIDER__ || {}).join(',')");
+                return value == null ? "" : value.toString();
+            }).get();
+            throw new IllegalStateException("detail 返回空，脚本方法：[" + keys + "]");
+        }
+        return (String) result;
     }
 
     public String searchContent(String keyword, boolean quick) throws Exception {
