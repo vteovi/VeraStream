@@ -19,7 +19,8 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.verastream.app"
+        // Pro 版单独使用一个包名，可以和主线的 VeraStream 同时安装、互不覆盖
+        applicationId = "com.verastream.pro"
         minSdk = 24
         targetSdk = 35
         versionCode = 42
