@@ -10,6 +10,8 @@ import com.verastream.core.datastore.SettingsRepository
 import com.verastream.core.model.AccentPalette
 import com.verastream.core.model.DarkMode
 import com.verastream.core.model.PlayerOrientation
+import com.verastream.feature.sync.SyncRepository
+import com.verastream.feature.sync.SyncScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -24,6 +26,7 @@ data class PlayerOption(val packageName: String, val label: String)
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
+    private val syncRepository: SyncRepository,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
 
@@ -109,6 +112,30 @@ class SettingsViewModel @Inject constructor(
 
     fun setMaxSearchSources(value: Int) {
         viewModelScope.launch { settingsRepository.setMaxSearchSources(value) }
+    }
+
+    /**
+     * 备份：把视频源（含已下载的爬虫程序）、配置、收藏与播放记录导出成 JSON，
+     * 写入用户在系统文件管理器里选定的文件。走 SAF，不需要存储权限。
+     */
+    suspend fun backupTo(uri: Uri): Result<String> = runCatching {
+        val bytes = syncRepository.exportJson(SyncScope.entries.toSet())
+        val stream = context.contentResolver.openOutputStream(uri)
+            ?: error("无法写入所选文件")
+        stream.use { it.write(bytes) }
+        "备份完成，共 ${bytes.size / 1024} KB"
+    }
+
+    /** 恢复：把备份文件里的数据合并回本机（只增改、不删除），返回处理结果说明。 */
+    suspend fun restoreFrom(uri: Uri): Result<String> = runCatching {
+        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: error("无法读取所选文件")
+        val summary = syncRepository.importJson(bytes, SyncScope.entries.toSet())
+        if (summary.total == 0) {
+            "恢复完成，备份里没有可导入的数据"
+        } else {
+            "恢复完成，共处理 ${summary.total} 条数据"
+        }
     }
 }
 

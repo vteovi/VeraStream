@@ -1,5 +1,8 @@
 package com.verastream.feature.settings
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,10 +42,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -53,6 +58,10 @@ import com.verastream.core.model.DarkMode
 import com.verastream.core.model.PlayerOrientation
 import com.verastream.core.ui.component.PosterSizeSpec
 import com.verastream.core.ui.theme.color
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,6 +79,36 @@ fun SettingsScreen(
     var showPlayerDialog by remember { mutableStateOf(false) }
     // 每次打开选择框时重新扫描，避免刚安装的播放器要重启应用才出现
     var playerOptions by remember { mutableStateOf(viewModel.queryExternalPlayers()) }
+
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    // 备份/恢复都走系统文件管理器（SAF），不需要申请存储权限
+    val backupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                val message = viewModel.backupTo(uri).fold(
+                    onSuccess = { it },
+                    onFailure = { "备份失败：${it.message ?: "未知错误"}" },
+                )
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    val restoreLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                val message = viewModel.restoreFrom(uri).fold(
+                    onSuccess = { it },
+                    onFailure = { "恢复失败：${it.message ?: "未知错误"}" },
+                )
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -344,6 +383,30 @@ fun SettingsScreen(
                     title = "设备同步",
                     value = "局域网内与另一台设备互传视频源、配置、收藏与播放记录",
                     onClick = onOpenSync,
+                )
+            }
+            item {
+                HeaderRow(
+                    title = "备份数据",
+                    value = "导出视频源、配置、收藏与播放记录到文件",
+                    onClick = {
+                        // 文件名带时间戳，避免多次备份互相覆盖
+                        val name = "verastream-backup-" +
+                            SimpleDateFormat("yyyyMMdd-HHmm", Locale.getDefault()).format(Date()) +
+                            ".json"
+                        backupLauncher.launch(name)
+                    },
+                )
+            }
+            item {
+                HeaderRow(
+                    title = "恢复数据",
+                    value = "从备份文件恢复，与现有数据合并",
+                    onClick = {
+                        restoreLauncher.launch(
+                            arrayOf("application/json", "text/plain", "application/octet-stream"),
+                        )
+                    },
                 )
             }
 
