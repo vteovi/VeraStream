@@ -13,8 +13,8 @@
     - 产物复制为 VeraStream-<版本>-<edition>-<variant>.apk 放在项目根目录
 
 .PARAMETER Edition
-    构建哪个版本：full（完整版，含爬虫源）/ lite（Lite 版，只有采集站）/ both（默认，两个都打）。
-    两个版本 applicationId 不同，可以同时安装。
+    构建哪个版本：full（默认，完整版，含爬虫源）/ lite（Lite 版，只有采集站）/ both（两个都打）。
+    main 分支只发完整版，Lite 版在独立的 lite 分支上构建；两个版本 applicationId 不同，可以同时安装。
 
 .PARAMETER Install
     构建完成后通过 adb 覆盖安装到已连接设备（需开启 USB 调试）。
@@ -37,7 +37,7 @@
 [CmdletBinding()]
 param(
     [ValidateSet('full', 'lite', 'both')]
-    [string]$Edition = 'both',
+    [string]$Edition = 'full',
     [switch]$Install,
     [switch]$DebugApk,
     [switch]$Clean
