@@ -4,7 +4,6 @@ import android.content.Intent
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
@@ -24,8 +22,6 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
@@ -51,7 +47,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -90,8 +85,8 @@ import com.verastream.core.ui.component.PosterCard
 import com.verastream.core.ui.component.PosterLayout
 import com.verastream.core.ui.component.PosterSizeSpec
 import com.verastream.core.ui.component.WaterfallPosterCard
+import com.verastream.core.ui.component.CategoryTabRow
 import com.verastream.feature.home.live.LiveActivity
-import kotlin.math.abs
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
@@ -247,37 +242,18 @@ private fun SingleSourceContent(
         listOf<Pair<String?, String>>(null to "最新") + state.categories.map { it.typeId to it.name }
     }
     val pagerState = rememberPagerState(pageCount = { tabs.size })
-    val chipState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
-    // 选中标签始终留在可视区域内
-    LaunchedEffect(pagerState.currentPage, tabs) {
-        val index = pagerState.currentPage
-        val info = chipState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
-            ?: return@LaunchedEffect
-        val viewportCenter =
-            (chipState.layoutInfo.viewportStartOffset + chipState.layoutInfo.viewportEndOffset) / 2f
-        val delta = info.offset + info.size / 2f - viewportCenter
-        if (abs(delta) > 1f) chipState.animateScrollBy(delta)
-    }
-
     Column(Modifier.fillMaxSize()) {
-        LazyRow(
-            state = chipState,
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(tabs, key = { it.first ?: "latest" }) { tab ->
-                val index = tabs.indexOfFirst { it.first == tab.first }
-                FilterChip(
-                    selected = pagerState.currentPage == index,
-                    onClick = {
-                        if (index >= 0) scope.launch { pagerState.animateScrollToPage(index) }
-                    },
-                    label = { Text(tab.second) },
-                )
-            }
-        }
+        CategoryTabRow(
+            titles = tabs.map { it.second },
+            selectedIndex = pagerState.currentPage,
+            onSelect = { index ->
+                if (index in tabs.indices) {
+                    scope.launch { pagerState.animateScrollToPage(index) }
+                }
+            },
+        )
 
         HorizontalPager(
             state = pagerState,
