@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -101,11 +102,30 @@ class JarDownloadManager @Inject constructor(
         scope.launch { ensure(raw, label) }
     }
 
-    private fun download(raw: String, label: String): AppResult<File> {
+    private suspend fun download(raw: String, label: String): AppResult<File> {
+        val url = urlOf(raw)
+        _downloads.update { it + (url to JarDownload(url = url, label = label)) }
+        var lastFailure: AppResult.Failure? = null
+        try {
+            for (attempt in 1..MAX_ATTEMPTS) {
+                val result = downloadOnce(raw, label)
+                if (result is AppResult.Success) return result
+                lastFailure = result as AppResult.Failure
+                // 4xx、内容为空、md5 不符这类确定性失败重试也没用
+                if (!retryable(lastFailure.error)) return result
+                if (attempt < MAX_ATTEMPTS) delay(RETRY_DELAY_MS * attempt)
+            }
+            return lastFailure ?: AppResult.Failure(DataError.Unknown("下载爬虫 jar 失败"))
+        } finally {
+            _downloads.update { it - url }
+        }
+    }
+
+    /** 一次下载尝试：先写 `.part` 临时文件，成功后再改名成正式缓存。 */
+    private fun downloadOnce(raw: String, label: String): AppResult<File> {
         val url = urlOf(raw)
         val target = fileOf(raw)
         val temp = File(target.parentFile, target.name + ".part")
-        _downloads.update { it + (url to JarDownload(url = url, label = label)) }
         return try {
             client.newCall(Request.Builder().url(url).build()).execute().use { response ->
                 if (!response.isSuccessful) {
@@ -160,8 +180,14 @@ class JarDownloadManager @Inject constructor(
             AppResult.Failure(DataError.Unknown(e.message ?: "下载爬虫 jar 失败"))
         } finally {
             temp.delete()
-            _downloads.update { it - url }
         }
+    }
+
+    /** 网络类错误才值得重试；地址错误、内容为空、校验不通过重试也没用。 */
+    private fun retryable(error: DataError): Boolean = when (error) {
+        is DataError.Network, is DataError.Timeout -> true
+        is DataError.Http -> error.code >= 500 || error.code == 429
+        else -> false
     }
 
     private fun dir(): File = File(context.filesDir, DIR_NAME).apply { if (!exists()) mkdirs() }
@@ -180,5 +206,9 @@ class JarDownloadManager @Inject constructor(
     private companion object {
         const val DIR_NAME = "jar"
         const val PROGRESS_INTERVAL_MS = 200L
+
+        /** 网络抖动时重试几次；不少爬虫 jar 放在经常抽风的对象存储/CDN 上。 */
+        const val MAX_ATTEMPTS = 3
+        const val RETRY_DELAY_MS = 1_500L
     }
 }

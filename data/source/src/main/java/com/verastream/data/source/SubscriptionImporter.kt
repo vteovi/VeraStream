@@ -6,6 +6,7 @@ import com.verastream.core.model.DataError
 import com.verastream.core.model.SourceType
 import com.verastream.core.model.SubscriptionEntry
 import com.verastream.core.model.SubscriptionParseResult
+import com.verastream.data.source.jar.JarDownloadManager
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -19,6 +20,7 @@ class SubscriptionImporter @Inject constructor(
     private val parser: SubscriptionParser,
     private val sourceRepository: SourceRepository,
     private val settingsRepository: SettingsRepository,
+    private val jarDownloads: JarDownloadManager,
 ) {
 
     suspend fun importFromLink(link: String): AppResult<ImportSummary> {
@@ -58,13 +60,19 @@ class SubscriptionImporter @Inject constructor(
         if (entries.isEmpty()) {
             return AppResult.Failure(DataError.Parse(skipped.firstOrNull()?.reason ?: "没有解析到可用的源"))
         }
-        return AppResult.Success(
-            sourceRepository.importEntries(
-                entries = entries,
-                skippedEntries = skipped,
-                subscriptionName = hostOf(link),
-            ),
+        val summary = sourceRepository.importEntries(
+            entries = entries,
+            skippedEntries = skipped,
+            subscriptionName = hostOf(link),
         )
+        // Java 爬虫源导入后立刻后台下载爬虫包，第一次点开时就不用等下载；
+        // Lite 版的 JarDownloadManager 里 prefetch 是空操作。
+        entries.filter { it.type == SourceType.JAR }
+            .distinctBy { it.jarUrl.orEmpty() }
+            .forEach { entry ->
+                entry.jarUrl?.takeIf { it.isNotBlank() }?.let { jarDownloads.prefetch(it, entry.name) }
+            }
+        return AppResult.Success(summary)
     }
 
     private fun hostOf(link: String): String =

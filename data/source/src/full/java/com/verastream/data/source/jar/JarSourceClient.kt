@@ -28,6 +28,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * TVBox 的 Java 爬虫源（`type: 3`，`api` 形如 `csp_Xxx`）调用入口。
@@ -173,7 +174,9 @@ class JarSourceClient @Inject constructor(
             }
             spiders[cacheKey] = spider
             AppResult.Success(spider)
-        }.getOrElse { AppResult.Failure(DataError.Unknown("加载爬虫失败：${it.message.orEmpty()}")) }
+        }.getOrElse {
+            AppResult.Failure(DataError.Unknown("加载爬虫失败（$api）：${describe(it)}"))
+        }
     }
 
     /** 某个爬虫实例出错后不再复用，避免坏状态一直传染。 */
@@ -182,7 +185,7 @@ class JarSourceClient @Inject constructor(
     }
 
     private suspend fun loaderFor(source: Source): AppResult<BaseDexClassLoader> {
-        val file = when (val result = downloads.ensure(source.jarUrl.orEmpty(), source.name)) {
+        val file = when (val result = readyJar(source)) {
             is AppResult.Failure -> return AppResult.Failure(result.error)
             is AppResult.Success -> result.value
         }
@@ -203,9 +206,34 @@ class JarSourceClient @Inject constructor(
                 }
                 loaders[key] = loader
                 AppResult.Success(loader)
-            }.getOrElse { AppResult.Failure(DataError.Unknown("加载 jar 失败：${it.message.orEmpty()}")) }
+            }.getOrElse { AppResult.Failure(DataError.Unknown("加载 jar 失败：${describe(it)}")) }
         }
     }
+
+    /**
+     * 等 jar 就绪：缓存命中立即用；没命中最多等 [JAR_FIRST_WAIT_MS]。
+     * 等不到不判死 —— 下载任务在应用级作用域继续跑，下次进入这个源就能直接用上，
+     * 避免首屏因为一个几十 MB 的爬虫包一直转圈（以前会等到下载超时才失败）。
+     */
+    private suspend fun readyJar(source: Source): AppResult<File> {
+        val raw = source.jarUrl.orEmpty()
+        downloads.cached(raw)?.let { return AppResult.Success(it) }
+        return withTimeoutOrNull(JAR_FIRST_WAIT_MS) { downloads.ensure(raw, source.name) }
+            ?: AppResult.Failure(
+                DataError.Unknown("「${source.name}」的爬虫程序正在后台下载，完成后重新进入该源即可"),
+            )
+    }
+
+    /**
+     * 把异常链拼成一行：jar 缺类/缺方法时真正的原因常被包在
+     * InvocationTargetException / ExceptionInInitializerError 里，
+     * 只取 message 会得到空字符串，界面上看不出缺的是哪个类。
+     */
+    private fun describe(t: Throwable): String =
+        generateSequence(t) { it.cause }
+            .map { it.toString() }
+            .distinct()
+            .joinToString(" ← ")
 
     /**
      * 与 TVBoxOS-Mobile 的 JarLoader.createClassLoader 同一套策略。
@@ -297,5 +325,8 @@ class JarSourceClient @Inject constructor(
     private companion object {
         /** Android 14(API 34) 起系统禁止 DexClassLoader 加载可写目录里的 dex。 */
         const val SDK_ANDROID_14 = 34
+
+        /** 首次打开源时最多等 jar 下载这么久，等不到就转后台继续下。 */
+        const val JAR_FIRST_WAIT_MS = 12_000L
     }
 }
