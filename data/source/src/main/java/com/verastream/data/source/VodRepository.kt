@@ -54,10 +54,21 @@ data class ResolvedPlayback(
     val detail: VodDetail,
     val lineIndex: Int,
     val episodeIndex: Int,
+    /** 不为空表示该分集只能给到网页地址，真实流地址交给播放器用 WebView 嗅探。 */
+    val sniffUrl: String? = null,
+    /** 嗅探网页时要带的请求头（Referer / User-Agent）。 */
+    val sniffHeaders: Map<String, String> = emptyMap(),
 ) {
     val line: PlayLine? get() = detail.lines.getOrNull(lineIndex)
     val episode: Episode? get() = line?.episodes?.getOrNull(episodeIndex)
 }
+
+/** 播放页解析结果：详情，以及需要嗅探时的网页地址与请求头。 */
+private data class PlayPage(
+    val detail: VodDetail,
+    val sniffUrl: String? = null,
+    val sniffHeaders: Map<String, String> = emptyMap(),
+)
 
 /** 首页聚合、分类浏览、聚合搜索、详情。 */
 @Singleton
@@ -398,8 +409,15 @@ class VodRepository @Inject constructor(
         }
         // 有的线路给的是网页播放页，先换成页面里的真实媒体地址再交给播放器
         return when (val playable = resolvePlayPage(detail, lineIndex, episodeIndex, source)) {
-            is AppResult.Success ->
-                AppResult.Success(ResolvedPlayback(playable.value, lineIndex, episodeIndex))
+            is AppResult.Success -> AppResult.Success(
+                ResolvedPlayback(
+                    detail = playable.value.detail,
+                    lineIndex = lineIndex,
+                    episodeIndex = episodeIndex,
+                    sniffUrl = playable.value.sniffUrl,
+                    sniffHeaders = playable.value.sniffHeaders,
+                ),
+            )
 
             is AppResult.Failure -> playable
         }
@@ -408,16 +426,16 @@ class VodRepository @Inject constructor(
     /**
      * 线路地址是 HTML 播放页时，抓页面源码取其中的 m3u8/mp4 地址，
      * 取不到再试 `<播放页>/index.m3u8`。地址本身是媒体流时原样返回。
-     * 确认是播放页却怎么都解析不出来时直接报错，不再把网页丢给播放器硬解。
+     * 确认是播放页却怎么都解析不出来时交给播放器用 WebView 嗅探，不再把网页丢给它硬解。
      */
     private suspend fun resolvePlayPage(
         detail: VodDetail,
         lineIndex: Int,
         episodeIndex: Int,
         source: Source?,
-    ): AppResult<VodDetail> {
-        val line = detail.lines.getOrNull(lineIndex) ?: return AppResult.Success(detail)
-        val episode = line.episodes.getOrNull(episodeIndex) ?: return AppResult.Success(detail)
+    ): AppResult<PlayPage> {
+        val line = detail.lines.getOrNull(lineIndex) ?: return AppResult.Success(PlayPage(detail))
+        val episode = line.episodes.getOrNull(episodeIndex) ?: return AppResult.Success(PlayPage(detail))
 
         // 爬虫源先让爬虫解析：即使是直链，也常常需要它返回的 Referer / User-Agent 才能拉流
         if (source != null && source.type != SourceType.CMS) {
@@ -428,13 +446,25 @@ class VodRepository @Inject constructor(
             }
             val playback = (result as? AppResult.Success<JarPlayback?>)?.value
             if (playback != null && playback.url.isNotBlank()) {
+                // 爬虫标记了 needSniff（drpy 的二级='*'）：它给的只是网页地址，交给播放器去嗅探
+                if (playback.needSniff) {
+                    return AppResult.Success(
+                        PlayPage(
+                            detail = detail,
+                            sniffUrl = playback.url.ifBlank { episode.url },
+                            sniffHeaders = playback.headers,
+                        ),
+                    )
+                }
                 return AppResult.Success(
-                    detail.replacingEpisode(lineIndex, episodeIndex, playback.url, playback.headers),
+                    PlayPage(
+                        detail.replacingEpisode(lineIndex, episodeIndex, playback.url, playback.headers),
+                    ),
                 )
             }
         }
 
-        if (PlayPageResolver.isDirectMedia(episode.url)) return AppResult.Success(detail)
+        if (PlayPageResolver.isDirectMedia(episode.url)) return AppResult.Success(PlayPage(detail))
 
         val settings = settingsRepository.current()
         val headers = buildMap {
@@ -446,19 +476,20 @@ class VodRepository @Inject constructor(
         }?.let { (it as? AppResult.Success)?.value }
 
         // 不像网页说明这个地址本身就是媒体流（只是没有扩展名），保持原样即可
-        if (page != null && !PlayPageResolver.isHtmlPage(page.body)) return AppResult.Success(detail)
+        if (page != null && !PlayPageResolver.isHtmlPage(page.body)) return AppResult.Success(PlayPage(detail))
 
         val mediaUrl = page?.body?.let(PlayPageResolver::extractMediaUrl)
             ?: probeIndexPlaylist(episode.url, headers)
-            ?: return AppResult.Failure(
-                DataError.Parse("该线路是网页播放页，未能解析出视频地址（可能被站点限制）"),
+            // 静态解析不出来也不要直接报错：播放页里多半是 JS 动态加载的，交给播放器用 WebView 嗅探
+            ?: return AppResult.Success(
+                PlayPage(detail = detail, sniffUrl = episode.url, sniffHeaders = headers),
             )
 
         val episodes = line.episodes.toMutableList()
         episodes[episodeIndex] = episode.copy(url = mediaUrl)
         val lines = detail.lines.toMutableList()
         lines[lineIndex] = line.copy(episodes = episodes)
-        return AppResult.Success(detail.copy(lines = lines))
+        return AppResult.Success(PlayPage(detail.copy(lines = lines)))
     }
 
     /** 检查 `<播放页>/index.m3u8` 是不是真的播放列表，是就返回这个地址。 */

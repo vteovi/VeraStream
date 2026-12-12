@@ -2,11 +2,18 @@
 
 package com.verastream.feature.player
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.view.ContextThemeWrapper
 import android.media.AudioManager
+import android.graphics.Bitmap
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -65,6 +72,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -97,7 +105,9 @@ import androidx.media3.ui.PlayerView
 import androidx.mediarouter.app.MediaRouteButton
 import com.google.android.gms.cast.framework.CastButtonFactory
 import com.verastream.core.common.formatPlaybackPosition
+import com.verastream.core.common.originOf
 import com.verastream.core.ui.component.toDisplayText
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -121,6 +131,10 @@ fun PlayerScreen(
     onRetry: () -> Unit,
     onToggleOrientation: () -> Unit,
     onEnterPip: () -> Unit,
+    /** 网页嗅探到真实媒体地址。 */
+    onSniffed: (String) -> Unit,
+    /** 网页嗅探超时或失败。 */
+    onSniffFailed: (String) -> Unit,
     /** 系统是否支持画中画，不支持时不显示按钮。 */
     pipSupported: Boolean,
 ) {
@@ -548,6 +562,18 @@ fun PlayerScreen(
                 }
             }
         }
+
+        // 嗅探层压在最上层：网页只用来找真实流地址，不给用户看
+        val sniffPageUrl = state.sniffPageUrl
+        if (state.sniffing && sniffPageUrl != null) {
+            SniffLayer(
+                pageUrl = sniffPageUrl,
+                headers = state.sniffHeaders,
+                onSniffed = onSniffed,
+                onFailed = onSniffFailed,
+                onCancel = onBack,
+            )
+        }
     }
 
     if (showGestureHelp) {
@@ -623,6 +649,226 @@ fun PlayerScreen(
         }
     }
 }
+
+/**
+ * 嗅探层：线路只给到网页播放页时，用一个被遮罩盖住的 WebView 加载它，
+ * 从网络请求、媒体元素、注入的 JS 三处抓真实媒体地址，拿到地址就停止加载交给播放器。
+ */
+@SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
+@Composable
+private fun SniffLayer(
+    pageUrl: String,
+    headers: Map<String, String>,
+    onSniffed: (String) -> Unit,
+    onFailed: (String) -> Unit,
+    onCancel: () -> Unit,
+) {
+    val latestOnSniffed by rememberUpdatedState(onSniffed)
+    val latestOnFailed by rememberUpdatedState(onFailed)
+    // 只认第一个地址：三路嗅探可能同时命中，后面的全部丢弃
+    val reported = remember(pageUrl) { AtomicBoolean(false) }
+    var webView by remember(pageUrl) { mutableStateOf<WebView?>(null) }
+
+    fun report(rawUrl: String?) {
+        val media = rawUrl?.trim().orEmpty()
+        // 只认网络地址：blob: / data: 这些播放器自己拉不到
+        if (!media.startsWith("http://") && !media.startsWith("https://")) return
+        if (!reported.compareAndSet(false, true)) return
+        // 拿到地址就立刻停掉页面，避免网页继续出声或弹窗
+        webView?.let { view ->
+            // shouldInterceptRequest 在子线程回调，WebView 的方法得回主线程调
+            view.post {
+                runCatching {
+                    view.stopLoading()
+                    view.loadUrl("about:blank")
+                }
+            }
+        }
+        latestOnSniffed(media)
+    }
+
+    // 播放页常常校验来源：带上分集给的 Referer，没有就用页面自己的域名
+    val referer = remember(pageUrl, headers) {
+        headers["Referer"] ?: headers["referer"] ?: originOf(pageUrl)
+    }
+
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        AndroidView(
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    // 不能要求用户手势：网页自己触发播放时才会去拉流
+                    settings.mediaPlaybackRequiresUserGesture = false
+                    settings.userAgentString = SNIFF_USER_AGENT
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldInterceptRequest(
+                            view: WebView,
+                            request: WebResourceRequest,
+                        ): WebResourceResponse? {
+                            val url = request.url.toString()
+                            if (url.looksLikeMediaRequest()) report(url)
+                            return null
+                        }
+
+                        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                            super.onPageStarted(view, url, favicon)
+                            view.injectSniffScript()
+                        }
+
+                        override fun onPageFinished(view: WebView, url: String) {
+                            super.onPageFinished(view, url)
+                            view.injectSniffScript()
+                        }
+                    }
+                    addJavascriptInterface(SniffBridge(::report), SNIFF_BRIDGE_NAME)
+                    loadUrl(
+                        pageUrl,
+                        if (referer.isNullOrBlank()) emptyMap() else mapOf("Referer" to referer),
+                    )
+                }.also { webView = it }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        // 遮罩：网页只是拿来嗅探的，不给用户看画面
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xF2000000))
+                .pointerInput(Unit) { detectTapGestures { } },
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                Text(
+                    text = "正在解析播放地址…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White,
+                )
+                OutlinedButton(onClick = onCancel) { Text("取消") }
+            }
+            IconButton(
+                onClick = onCancel,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp),
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = Color.White)
+            }
+        }
+    }
+
+    // 有的站点要先在网页里点一下播放才有地址，干等不下去，超时让用户重试
+    LaunchedEffect(pageUrl) {
+        delay(SNIFF_TIMEOUT_MS)
+        if (!reported.get()) latestOnFailed(SNIFF_TIMEOUT_MESSAGE)
+    }
+
+    // 退出嗅探或 Activity 销毁时释放 WebView
+    DisposableEffect(pageUrl) {
+        onDispose {
+            webView?.let { view ->
+                runCatching {
+                    view.stopLoading()
+                    view.loadUrl("about:blank")
+                    view.removeJavascriptInterface(SNIFF_BRIDGE_NAME)
+                    view.webViewClient = WebViewClient()
+                    view.destroy()
+                }
+            }
+            webView = null
+        }
+    }
+}
+
+/** 注入网页的 JS 桥：脚本调用 `window.__vsSniff(url)` 把地址交回原生层。 */
+private class SniffBridge(private val onUrl: (String?) -> Unit) {
+    @JavascriptInterface
+    fun post(url: String?) = onUrl(url)
+}
+
+/** 注入嗅探脚本：hook 媒体元素的 play / src，再配合 MutationObserver 与轮询兜底。 */
+private fun WebView.injectSniffScript() {
+    runCatching { evaluateJavascript(SNIFF_SCRIPT, null) }
+}
+
+/** 请求地址看着像媒体文件（忽略 `?query` 与 `#hash`）。 */
+private fun String.looksLikeMediaRequest(): Boolean {
+    val path = substringBefore('#').substringBefore('?').lowercase()
+    return SNIFF_MEDIA_SUFFIXES.any { path.endsWith(it) }
+}
+
+/** 嗅探层最多等这么久，超时提示用户重试。 */
+private const val SNIFF_TIMEOUT_MS = 25_000L
+
+private const val SNIFF_TIMEOUT_MESSAGE = "未嗅探到播放地址，可能需要在网页里点一下播放"
+
+/** 嗅探用的移动端 UA：桌面 UA 常被站点要求登录或跳转 App。 */
+private const val SNIFF_USER_AGENT =
+    "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"
+
+private const val SNIFF_BRIDGE_NAME = "__vsSniff"
+
+private val SNIFF_MEDIA_SUFFIXES = listOf(".m3u8", ".flv", ".mp4", ".m4a")
+
+/**
+ * 页面脚本里把 m3u8/flv 地址拼出来再塞给 `<video>`，静态抓源码抓不到，
+ * 只能等它自己设置 src / play 时把地址截下来。
+ */
+private val SNIFF_SCRIPT = """
+(function() {
+    if (window.__vsInstalled) { return; }
+    window.__vsInstalled = true;
+    function normalize(u) {
+        if (!u || typeof u !== 'string') { return ''; }
+        if (u.indexOf('http://') !== 0 && u.indexOf('https://') !== 0) { return ''; }
+        return u;
+    }
+    function report(u) {
+        var url = normalize(u);
+        if (!url) { return; }
+        try { window.__vsSniff(url); } catch (e) {}
+    }
+    function scan() {
+        var nodes = document.querySelectorAll('video, audio, source');
+        for (var i = 0; i < nodes.length; i++) {
+            report(nodes[i].currentSrc);
+            report(nodes[i].src);
+            report(nodes[i].getAttribute('src'));
+        }
+    }
+    var nativePlay = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function() {
+        // 静音后再播：不静音的自动播放会被浏览器策略拦下，拦下就不会去拉流
+        try { this.muted = true; } catch (e) {}
+        report(this.currentSrc);
+        report(this.src);
+        return nativePlay.apply(this, arguments);
+    };
+    var srcDescriptor = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
+    if (srcDescriptor && srcDescriptor.set) {
+        Object.defineProperty(HTMLMediaElement.prototype, 'src', {
+            configurable: true,
+            get: srcDescriptor.get,
+            set: function(value) {
+                report(value);
+                return srcDescriptor.set.call(this, value);
+            }
+        });
+    }
+    try {
+        new MutationObserver(scan).observe(document.documentElement, {
+            childList: true, subtree: true, attributes: true, attributeFilter: ['src']
+        });
+    } catch (e) {}
+    setInterval(scan, 1000);
+    scan();
+})();
+""".trimIndent()
 
 /**
  * 播放进度条：半透明轨道 + 缓冲段 + 主题色渐变已播段 + 白边圆点。

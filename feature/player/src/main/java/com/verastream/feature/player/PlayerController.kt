@@ -58,6 +58,8 @@ class PlayerController(
     private var loadJob: Job? = null
     /** 播放请求序号：慢请求晚到时用它判断结果是否已经过期。 */
     private var loadToken = 0
+    /** 本次播放是网页嗅探类源：详情里只有网页地址，换集必须重新解析。 */
+    private var needsSniffResolve = false
 
     /** 当前正在使用的播放内核（本机 ExoPlayer 或投屏 CastPlayer）。 */
     val currentPlayer: Player? get() = player
@@ -148,6 +150,10 @@ class PlayerController(
                     error = null,
                     title = target.vodName,
                     speed = settings.defaultSpeed,
+                    // 换目标/重试时先清掉上一次的嗅探状态
+                    sniffing = false,
+                    sniffPageUrl = null,
+                    sniffHeaders = emptyMap(),
                 )
             }
             player?.setPlaybackSpeed(settings.defaultSpeed)
@@ -159,22 +165,68 @@ class PlayerController(
             when (result) {
                 is AppResult.Success -> {
                     val resolved = result.value
+                    val sniffUrl = resolved.sniffUrl
+                    needsSniffResolve = sniffUrl != null
                     _state.update {
                         it.copy(
                             loading = false,
                             detail = resolved.detail,
                             lineIndex = resolved.lineIndex,
                             episodeIndex = resolved.episodeIndex,
+                            // 只给到网页地址时分集自己播不了，先交给嗅探层找真实流地址
+                            sniffing = sniffUrl != null,
+                            sniffPageUrl = sniffUrl,
+                            sniffHeaders = resolved.sniffHeaders,
                         )
                     }
                     applyHeaders(resolved.detail.summary.sourceId)
-                    playCurrent(target.positionMs)
+                    if (sniffUrl == null) playCurrent(target.positionMs)
                 }
 
                 is AppResult.Failure -> _state.update {
                     it.copy(loading = false, error = result.error)
                 }
             }
+        }
+    }
+
+    /** 网页嗅探到真实媒体地址后开始播放。 */
+    fun startSniffed(mediaUrl: String) {
+        if (mediaUrl.isBlank()) {
+            sniffFailed("未嗅探到播放地址，可能需要在网页里点一下播放")
+            return
+        }
+        val player = player ?: return
+        val state = _state.value
+        val episode = state.episode ?: return
+        _state.update {
+            it.copy(
+                sniffing = false,
+                sniffPageUrl = null,
+                sniffHeaders = emptyMap(),
+                loading = true,
+                error = null,
+                buffering = true,
+            )
+        }
+        // 嗅探出来的地址同样要带 Referer / User-Agent 才拉得到流，沿用当前分集那套请求头
+        headerInjector.headers = baseHeaders + episode.headers
+        player.setMediaItem(buildMediaItem(state, episode, mediaUrl))
+        player.prepare()
+        player.playWhenReady = true
+    }
+
+    /** 网页嗅探失败：结束嗅探态，给出可重试的错误。 */
+    fun sniffFailed(message: String) {
+        _state.update {
+            it.copy(
+                sniffing = false,
+                sniffPageUrl = null,
+                sniffHeaders = emptyMap(),
+                loading = false,
+                buffering = false,
+                error = DataError.Parse(message),
+            )
         }
     }
 
@@ -191,6 +243,7 @@ class PlayerController(
         player?.stop()
         player?.clearMediaItems()
         lastTarget = null
+        needsSniffResolve = false
         _state.update { PlayerUiState(loading = false, castAvailable = it.castAvailable) }
     }
 
@@ -231,7 +284,7 @@ class PlayerController(
         val target = _state.value.detail ?: return
         if (index !in target.lines.indices) return
         _state.update { it.copy(lineIndex = index, episodeIndex = 0) }
-        playCurrent(0L)
+        if (needsSniffResolve) reloadCurrent() else playCurrent(0L)
     }
 
     fun selectEpisode(index: Int) {
@@ -239,14 +292,34 @@ class PlayerController(
         val episodes = state.line?.episodes ?: return
         if (index !in episodes.indices) return
         _state.update { it.copy(episodeIndex = index) }
-        playCurrent(0L)
+        if (needsSniffResolve) reloadCurrent() else playCurrent(0L)
     }
 
     fun playNextEpisode() {
         val state = _state.value
         if (!state.hasNextEpisode) return
         _state.update { it.copy(episodeIndex = state.episodeIndex + 1) }
-        playCurrent(0L)
+        if (needsSniffResolve) reloadCurrent() else playCurrent(0L)
+    }
+
+    /**
+     * 重新解析当前线路/分集。
+     * 网页嗅探类源（drpy 的 `二级='*'`）详情里只给了网页地址，换集直接播会失败，必须再走一次解析。
+     */
+    private fun reloadCurrent() {
+        val state = _state.value
+        val detail = state.detail ?: return
+        load(
+            PlaybackTarget(
+                sourceId = detail.summary.sourceId,
+                vodId = detail.summary.vodId,
+                vodName = detail.summary.name,
+                vodPic = detail.summary.pic,
+                lineIndex = state.lineIndex,
+                episodeIndex = state.episodeIndex,
+                positionMs = 0L,
+            ),
+        )
     }
 
     fun toggleLock() {
@@ -303,7 +376,17 @@ class PlayerController(
             _state.update { it.copy(loading = false, error = DataError.Unsupported("该分集地址不可直接播放")) }
             return
         }
-        _state.update { it.copy(loading = true, error = null, buffering = true) }
+        _state.update {
+            it.copy(
+                loading = true,
+                error = null,
+                buffering = true,
+                // 切线路/切集后上一次的嗅探网页已经没用了
+                sniffing = false,
+                sniffPageUrl = null,
+                sniffHeaders = emptyMap(),
+            )
+        }
         // 爬虫解析出的地址常常要求带 Referer / User-Agent，按分集覆盖默认请求头
         headerInjector.headers = baseHeaders + episode.headers
         player.setMediaItem(buildMediaItem(state, episode), startPositionMs.coerceAtLeast(0L))
@@ -312,17 +395,21 @@ class PlayerController(
     }
 
     /** 构造 MediaItem：标题/封面用于系统通知与锁屏，MIME 类型用于投屏接收端识别格式。 */
-    private fun buildMediaItem(state: PlayerUiState, episode: Episode): MediaItem {
+    private fun buildMediaItem(
+        state: PlayerUiState,
+        episode: Episode,
+        url: String = episode.url,
+    ): MediaItem {
         val metadata = MediaMetadata.Builder()
             .setTitle(state.title.ifBlank { "正在播放" })
             .setArtist(listOfNotNull(state.line?.name, episode.name).joinToString(" · "))
             .apply { state.detail?.summary?.pic?.takeIf { it.isNotBlank() }?.let { setArtworkUri(Uri.parse(it)) } }
             .build()
         return MediaItem.Builder()
-            .setUri(episode.url)
+            .setUri(url)
             .setMediaId("${state.lineIndex}-${state.episodeIndex}")
             .setMediaMetadata(metadata)
-            .apply { inferMimeType(episode.url)?.let(::setMimeType) }
+            .apply { inferMimeType(url)?.let(::setMimeType) }
             .build()
     }
 

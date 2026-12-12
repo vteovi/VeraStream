@@ -4,6 +4,8 @@ package com.verastream.data.source.jar
 data class JarPlayback(
     val url: String,
     val headers: Map<String, String> = emptyMap(),
+    /** 爬虫要求网页嗅探（`parse` 非 0）：[url] 是播放页地址，真实流地址要靠 WebView 抓。 */
+    val needSniff: Boolean = false,
 )
 
 /** 正在下载的爬虫 jar，供界面显示进度。 */
