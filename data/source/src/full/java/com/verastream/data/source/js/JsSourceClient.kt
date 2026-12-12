@@ -90,7 +90,11 @@ class JsSourceClient @Inject constructor(
         is AppResult.Success -> runCatching { TvBoxJson.parsePage(result.value) }.fold(
             onSuccess = { page ->
                 if (page.vods.isEmpty() && page.classes.isEmpty()) {
-                    AppResult.Failure(DataError.Empty(withLogs(source, "「${source.name}」没有返回内容")))
+                    // 带上脚本原始返回值，方便区分「返回 {}」和「返回空/HTML」这两种情况
+                    val raw = result.value.take(160).replace("\n", " ")
+                    AppResult.Failure(
+                        DataError.Empty(withLogs(source, "「${source.name}」没有返回内容（脚本返回：$raw）")),
+                    )
                 } else {
                     AppResult.Success(page)
                 }
@@ -125,11 +129,11 @@ class JsSourceClient @Inject constructor(
                 evict(spider)
                 throw e
             } catch (t: Throwable) {
+                // 先把日志拼进提示，再销毁实例（销毁后日志就取不到了）
+                val message = withLogs(source, t.message ?: "JS 源执行出错")
                 // 脚本把实例搞坏了，下次重新加载
                 evict(spider)
-                return@withContext AppResult.Failure(
-                    DataError.Unknown(withLogs(source, t.message ?: "JS 源执行出错")),
-                )
+                return@withContext AppResult.Failure(DataError.Unknown(message))
             } finally {
                 SpiderCrashGuard.exit()
             }
