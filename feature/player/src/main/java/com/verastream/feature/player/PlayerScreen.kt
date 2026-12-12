@@ -235,8 +235,15 @@ fun PlayerScreen(
 
                                     DRAG_BRIGHTNESS, DRAG_VOLUME -> {
                                         accumulated += dragAmount.y
-                                        if (abs(accumulated) >= size.height / 24f) {
-                                            val delta = -accumulated / size.height
+                                        // 音量比亮度灵敏：判定步长更细，同样距离的音量变化更多
+                                        val step = if (mode == DRAG_VOLUME) {
+                                            size.height / 40f
+                                        } else {
+                                            size.height / 24f
+                                        }
+                                        if (abs(accumulated) >= step) {
+                                            val gain = if (mode == DRAG_VOLUME) VOLUME_DRAG_GAIN else 1f
+                                            val delta = -accumulated / size.height * gain
                                             if (mode == DRAG_BRIGHTNESS) {
                                                 brightnessHud = adjustBrightness(activity, delta)
                                             } else {
@@ -738,6 +745,9 @@ private const val DRAG_NONE = 0
 private const val DRAG_SEEK = 1
 private const val DRAG_BRIGHTNESS = 2
 private const val DRAG_VOLUME = 3
+
+/** 音量手势增益：为 1 时滑满一屏变化 100%，2 表示半屏即可到满音量。 */
+private const val VOLUME_DRAG_GAIN = 2f
 
 private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 
