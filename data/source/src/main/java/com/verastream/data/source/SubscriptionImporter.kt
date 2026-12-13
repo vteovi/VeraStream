@@ -84,10 +84,33 @@ class SubscriptionImporter @Inject constructor(
         configUrl: String,
     ): List<SubscriptionEntry> = entries.map { entry ->
         when (entry.type) {
-            SourceType.JAR -> entry.copy(jarUrl = resolveJar(entry.jarUrl, configUrl))
+            SourceType.JAR -> entry.copy(
+                jarUrl = resolveJar(entry.jarUrl, configUrl),
+                // 规则类爬虫（XBPQ 等）的 ext 经常写成 "./XBPQ/xxx.json"：
+                // 不解成完整地址的话，爬虫会把相对路径当成 "key:value" 文本去 indexOf(":")，
+                // 拿到 -1 再 substring(0, -1)，直接抛 StringIndexOutOfBoundsException。
+                ext = resolveExt(entry.ext, configUrl),
+            )
+
             SourceType.PYTHON, SourceType.JS -> entry.copy(api = resolveUrl(entry.api, configUrl))
             else -> entry
         }
+    }
+
+    /**
+     * ext 只有「看起来是相对文件路径」时才补全：
+     * JSON 规则文本、绝对地址、规则字符串（含 `:`、`###` 等）都原样保留，避免把普通参数拼成 URL。
+     */
+    private fun resolveExt(ext: String?, configUrl: String): String? {
+        val raw = ext?.trim()?.takeIf { it.isNotEmpty() } ?: return ext
+        if (raw.startsWith("{") || raw.startsWith("[")) return ext
+        if (raw.startsWith("http://") || raw.startsWith("https://")) return ext
+        if (raw.startsWith("//")) return "https:$raw"
+        if (raw.startsWith("file") || raw.startsWith("assets")) return ext
+        val path = raw.substringBefore('?').substringBefore('#')
+        val looksLikePath = raw.startsWith("./") || raw.startsWith("../") || PATH_PATTERN.matches(path)
+        if (!looksLikePath) return ext
+        return resolveUrl(raw, configUrl)
     }
 
     private fun resolveJar(jar: String?, configUrl: String): String? {
@@ -113,5 +136,8 @@ class SubscriptionImporter @Inject constructor(
     private companion object {
         const val MAX_DEPTH = 2
         const val MAX_SUB_CONFIGS = 5
+
+        /** 相对路径 + 规则文件后缀；文件名可能带中文，所以不能用 \w。 */
+        val PATH_PATTERN = Regex("""^[^\s:{}]+\.(json|txt|js|py)$""", RegexOption.IGNORE_CASE)
     }
 }

@@ -404,11 +404,25 @@ class SourceRepository @Inject constructor(
             }
             val jarUrl = entry.jarUrl?.trim()?.takeIf { it.isNotEmpty() }
             val entryExt = entry.ext?.takeIf { it.isNotBlank() }
+            // 粘贴配置时没有基准地址，相对 ext 补不全；此时直接给明确原因，
+            // 否则 XBPQ 这类规则爬虫会在 init 里 substring(0, -1) 崩掉。
+            if (entry.type == SourceType.JAR && isUnresolvedRelativePath(entryExt)) {
+                skipped += SubscriptionParseResult.SkippedEntry(
+                    entry.name,
+                    "爬虫规则 ext 是相对路径「$entryExt」，请通过订阅链接重新导入",
+                )
+                return@forEach
+            }
             val existing = if (entry.type == SourceType.JAR) {
                 jarSources.firstOrNull {
                     it.apiUrl == normalized &&
                         it.jarUrl.orEmpty().trim() == jarUrl.orEmpty() &&
                         it.ext.orEmpty() == entryExt.orEmpty()
+                } ?: jarSources.firstOrNull {
+                    // 旧版本把相对 ext 原样存进了库，重导入时按文件名认回同一个源，顺手换成完整地址
+                    it.apiUrl == normalized &&
+                        it.jarUrl.orEmpty().trim() == jarUrl.orEmpty() &&
+                        isSameRelativePath(it.ext, entryExt)
                 } ?: findLegacyJarSource(normalized, jarUrl, entryExt)
             } else {
                 sourceDao.getByKey(entry.type.name, normalized, null)
@@ -465,6 +479,24 @@ class SourceRepository @Inject constructor(
                         legacy.substringBefore(";md5;").trim().substringAfterLast('/') == fileName
                 }
         }
+    }
+
+    /** 通过订阅导入时应已补成 http 地址；还是相对路径说明来源没有基准地址。 */
+    private fun isUnresolvedRelativePath(ext: String?): Boolean {
+        val raw = ext?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        if (raw.startsWith("http") || raw.startsWith("//") || raw.startsWith("{") || raw.startsWith("[")) {
+            return false
+        }
+        return raw.startsWith("./") || raw.startsWith("../")
+    }
+
+    /** 旧版本存的相对 ext（`./XBPQ/4k.json`）与新导入的完整地址指向同一个规则文件。 */
+    private fun isSameRelativePath(oldExt: String?, newExt: String?): Boolean {
+        if (oldExt.isNullOrBlank() || newExt.isNullOrBlank()) return false
+        if (oldExt.startsWith("http") || oldExt.startsWith("{")) return false
+        val oldName = oldExt.substringBefore('?').substringBefore('#').substringAfterLast('/')
+        val newName = newExt.substringBefore('?').substringBefore('#').substringAfterLast('/')
+        return oldName.isNotBlank() && oldName == newName
     }
 
     private fun displayNameOf(apiUrl: String): String {
