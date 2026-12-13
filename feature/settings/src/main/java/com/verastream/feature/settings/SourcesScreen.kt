@@ -224,8 +224,8 @@ fun SourcesScreen(
             source = source,
             onDismiss = { editingSource = null },
             onConfirm = { name, api ->
-                viewModel.updateSource(source, name, api)
-                editingSource = null
+                // 成功后再关弹窗；失败时保留，方便看到原因（如接口重复）继续修改
+                viewModel.updateSource(source, name, api) { editingSource = null }
             },
         )
     }
