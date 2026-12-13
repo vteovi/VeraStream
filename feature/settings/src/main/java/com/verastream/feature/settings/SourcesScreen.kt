@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.MoreVert
@@ -84,6 +85,7 @@ fun SourcesScreen(
     var showClearDegradedDialog by remember { mutableStateOf(false) }
     var showClearDisabledDialog by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
+    var editingSource by remember { mutableStateOf<Source?>(null) }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(viewModel::importFromFile)
@@ -213,6 +215,17 @@ fun SourcesScreen(
             onConfirm = { name, api ->
                 viewModel.addSource(name, api)
                 showAddDialog = false
+            },
+        )
+    }
+
+    editingSource?.let { source ->
+        EditSourceDialog(
+            source = source,
+            onDismiss = { editingSource = null },
+            onConfirm = { name, api ->
+                viewModel.updateSource(source, name, api)
+                editingSource = null
             },
         )
     }
@@ -375,6 +388,7 @@ fun SourcesScreen(
                             onDelete = { viewModel.deleteSource(source.id) },
                             onCheck = { viewModel.checkOne(source) },
                             onMoveTop = { viewModel.moveToTop(source.id) },
+                            onEdit = { editingSource = source },
                         )
                     }
                     item {
@@ -456,15 +470,18 @@ private fun SourceCard(
     onDelete: () -> Unit,
     onCheck: () -> Unit,
     onMoveTop: () -> Unit,
+    onEdit: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    // 只有采集站支持编辑接口地址：爬虫源的 api 是类名/脚本地址，改了只会把源弄坏
+    val editable = source.type == SourceType.CMS
     Box {
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                // 长按弹出操作菜单：移到最前 / 删除
+                // 采集站点击卡片进入编辑，长按弹出操作菜单：移到最前 / 删除
                 .combinedClickable(
-                    onClick = {},
+                    onClick = { if (editable) onEdit() },
                     onLongClick = { menuOpen = true },
                 ),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -555,6 +572,16 @@ private fun SourceCard(
             }
         }
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            if (editable) {
+                DropdownMenuItem(
+                    text = { Text("编辑") },
+                    leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        onEdit()
+                    },
+                )
+            }
             DropdownMenuItem(
                 text = { Text("移到最前") },
                 leadingIcon = { Icon(Icons.Filled.VerticalAlignTop, contentDescription = null) },
@@ -617,6 +644,56 @@ private fun AddSourceDialog(onDismiss: () -> Unit, onConfirm: (String, String) -
         },
         confirmButton = {
             TextButton(onClick = { onConfirm(name, api) }, enabled = api.isNotBlank()) { Text("添加") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+/** 编辑已有源：名称和接口地址；地址改过后检测状态会重置，需要重新检测。 */
+@Composable
+private fun EditSourceDialog(
+    source: Source,
+    onDismiss: () -> Unit,
+    onConfirm: (String, String) -> Unit,
+) {
+    var name by remember(source.id) { mutableStateOf(source.name) }
+    var api by remember(source.id) { mutableStateOf(source.apiUrl) }
+    val apiLabel = when (source.type) {
+        SourceType.CMS -> "苹果CMS 接口地址"
+        SourceType.JAR -> "爬虫类名（如 csp_XBPQ）"
+        SourceType.PYTHON -> "Python 脚本地址"
+        SourceType.JS -> "JS 规则地址"
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("编辑源") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("名称") },
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = api,
+                    onValueChange = { api = it },
+                    label = { Text(apiLabel) },
+                    singleLine = true,
+                )
+                Text(
+                    text = "修改接口地址后会清除该源的分类缓存并重置检测状态。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(name.trim(), api.trim()) },
+                enabled = api.isNotBlank(),
+            ) { Text("保存") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )

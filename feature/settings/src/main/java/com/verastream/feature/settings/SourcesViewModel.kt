@@ -132,6 +132,23 @@ class SourcesViewModel @Inject constructor(
         viewModelScope.launch { sourceRepository.deleteSource(id) }
     }
 
+    /** 编辑源：改名称与接口地址，保存后清掉旧分类缓存、重置检测状态。 */
+    fun updateSource(source: Source, name: String, apiUrl: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(busy = true) }
+            val result = sourceRepository.updateSource(source.copy(name = name), apiUrl)
+            _uiState.update {
+                it.copy(
+                    busy = false,
+                    message = when (result) {
+                        is AppResult.Success -> "已保存「${result.value.name}」"
+                        is AppResult.Failure -> result.error.message ?: "保存失败"
+                    },
+                )
+            }
+        }
+    }
+
     fun setEnabled(id: Long, enabled: Boolean) {
         viewModelScope.launch { sourceRepository.setEnabled(id, enabled) }
     }
