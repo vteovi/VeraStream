@@ -597,11 +597,21 @@ class VodRepository @Inject constructor(
 
             else -> Unit
         }
-        val primary = client.fetch(
+        var primary = client.fetch(
             source = source,
             url = MacCmsUrl.list(source.apiUrl, typeId, page, year, area, order, detail = true),
             settings = settings,
         )
+        // 首页（无分类）有些采集站不认 `ac=detail`，要么报错要么给空列表，
+        // 但 `ac=list` 会带最近更新；影枢的首页也是取 ac=list 的 list 字段，这里对齐。
+        if (typeId.isNullOrBlank() && page <= 1 &&
+            (primary is AppResult.Failure || (primary is AppResult.Success && primary.value.vods.isEmpty()))
+        ) {
+            val classesPage = client.fetch(source, MacCmsUrl.classes(source.apiUrl), settings)
+            if (classesPage is AppResult.Success && classesPage.value.vods.isNotEmpty()) {
+                primary = classesPage
+            }
+        }
         return fallbackIfNeeded(primary) {
             client.fetch(
                 source = source,
