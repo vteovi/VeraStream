@@ -260,8 +260,14 @@ class SourceRepository @Inject constructor(
                 if (usable) {
                     listResult
                 } else {
-                    client.fetch(source, MacCmsUrl.list(source.apiUrl, null, 1), settings)
-                        .takeIf { it is AppResult.Success } ?: listResult
+                    val detail = client.fetch(source, MacCmsUrl.list(source.apiUrl, null, 1), settings)
+                    if (detail is AppResult.Success) {
+                        detail
+                    } else {
+                        // TVBoxOS 的 type 4 采集接口只认 filter=true + ext，按它的写法再探一次
+                        client.fetch(source, MacCmsUrl.filterList(source.apiUrl, null, 1), settings)
+                            .takeIf { it is AppResult.Success } ?: listResult
+                    }
                 }
             }
         }

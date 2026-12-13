@@ -581,13 +581,28 @@ class VodRepository @Inject constructor(
                 primary = classesPage
             }
         }
-        return fallbackIfNeeded(primary) {
+        var result = fallbackIfNeeded(primary) {
             client.fetch(
                 source = source,
                 url = MacCmsUrl.list(source.apiUrl, typeId, page, year, area, order, detail = false),
                 settings = settings,
             )
         }
+        // TVBoxOS 的 type 4 采集接口只认 `filter=true&ext=<base64>`，
+        // 前面两种形态都拿不到数据时再按它的写法试一次，避免整站显示为空
+        if (result is AppResult.Failure || (result is AppResult.Success && result.value.vods.isEmpty())) {
+            val filtered = client.fetch(
+                source = source,
+                url = MacCmsUrl.filterList(source.apiUrl, typeId, page),
+                settings = settings,
+            )
+            if (filtered is AppResult.Success &&
+                (filtered.value.vods.isNotEmpty() || filtered.value.classes.isNotEmpty())
+            ) {
+                result = filtered
+            }
+        }
+        return result
     }
 
     /**
