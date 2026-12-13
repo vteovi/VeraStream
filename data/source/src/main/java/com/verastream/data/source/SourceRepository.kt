@@ -126,7 +126,14 @@ class SourceRepository @Inject constructor(
             // 爬虫源的 api 是 `csp_Xxx` 类名或 `.py` 地址，不能按接口地址规则补斜杠
             val normalized = if (source.type != SourceType.CMS) newApiUrl.trim() else normalizeApiUrl(newApiUrl)
             if (normalized.isBlank()) return@withContext AppResult.Failure(DataError.Parse("接口地址不能为空"))
-            val conflict = sourceDao.getByKey(source.type.name, normalized, source.jarUrl)
+            val apiChanged = normalized != source.apiUrl
+            // 只改名称时不做重名检查：库里可能本来就存在同接口的历史重复源，
+            // 否则用户改个名字都会被「该接口已经添加过了」挡下来，看起来就是保存不了。
+            val conflict = if (apiChanged) {
+                sourceDao.getByKey(source.type.name, normalized, source.jarUrl)
+            } else {
+                null
+            }
             if (conflict != null && conflict.id != source.id) {
                 return@withContext AppResult.Failure(DataError.Parse("该接口已经添加过了"))
             }
@@ -134,13 +141,14 @@ class SourceRepository @Inject constructor(
                 id = source.id,
                 name = source.name.trim().ifBlank { displayNameOf(normalized) },
                 apiUrl = normalized,
-                enabled = source.enabled,
+                // 改地址通常是为了修好一个坏源，顺手把之前检测时被关掉的开关打开
+                enabled = if (apiChanged) true else source.enabled,
                 sortOrder = source.sortOrder,
             )
             categoryDao.deleteBySource(source.id)
             // 接口地址改过之后旧的检测结论就不作数了，重置成未检测，
             // 否则从首页 / 体检结果看会一直挂着「不可用」。
-            if (normalized != source.apiUrl) {
+            if (apiChanged) {
                 sourceDao.updateHealth(source.id, SourceHealth.UNKNOWN.name, null, 0, 0)
             }
             val updated = sourceDao.getById(source.id)?.toModel()
