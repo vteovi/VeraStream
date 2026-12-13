@@ -323,10 +323,14 @@ class SubscriptionParser @Inject constructor() {
     private fun dedupe(result: SubscriptionParseResult): SubscriptionParseResult {
         val seen = mutableSetOf<String>()
         val entries = result.entries.filter { entry ->
-            // 爬虫源按「类名 + jar」去重，不同 jar 可以有同名的 csp_Xxx；
-            // 脚本源（Python / JS）按原始地址去重，不能按采集接口补斜杠 / 去查询串
+            // 爬虫源按「类名 + jar + ext」去重：同一个 csp_Xxx 常被配置复用成多个站点
+            // （例如 BiliGuard 同时挂哔哔合集、少儿教育、小学/初中/高中课堂），
+            // ext 不同就是不同内容，丢掉任何一个都会比 TVBox 少一批源。
+            // 脚本源（Python / JS）按原始地址去重，不能按采集接口补斜杠 / 去查询串。
             val key = when (entry.type) {
-                SourceType.JAR -> entry.api.trim() + "|" + entry.jarUrl.orEmpty().trim()
+                SourceType.JAR ->
+                    entry.api.trim() + "|" + entry.jarUrl.orEmpty().trim() + "|" + entry.ext.orEmpty()
+
                 SourceType.PYTHON, SourceType.JS -> entry.api.trim()
                 else -> normalizeApiUrl(entry.api)
             }

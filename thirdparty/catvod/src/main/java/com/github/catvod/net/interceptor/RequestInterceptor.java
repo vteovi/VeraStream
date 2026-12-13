@@ -4,6 +4,7 @@ import androidx.annotation.NonNull;
 
 import com.github.catvod.Proxy;
 import com.github.catvod.net.OkCookieJar;
+import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Util;
 
 import java.io.IOException;
@@ -29,6 +30,11 @@ public class RequestInterceptor implements Interceptor {
         OkCookieJar.sync(url, request.header(COOKIE));
         boolean local = url.contains(":" + Proxy.getPort() + "/");
         if (url.contains("+") && local) builder.url(url.replace("+", "%2B"));
+        // jar 爬虫自带请求多半不写 UA，很多源的站点白名单只放行 TVBox/浏览器 UA，缺了会直接返回空
+        if (request.header(USER_AGENT) == null) {
+            String userAgent = OkHttp.userAgent();
+            if (!userAgent.isEmpty()) builder.header(USER_AGENT, userAgent);
+        }
         if (url.contains("gitcode.net")) builder.header(USER_AGENT, Util.CHROME);
         if (uri.getUserInfo() != null) builder.header(AUTHORIZATION, Util.basic(uri.getUserInfo()));
         return chain.proceed(builder.build());

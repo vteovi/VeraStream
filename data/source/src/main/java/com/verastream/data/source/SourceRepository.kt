@@ -364,6 +364,13 @@ class SourceRepository @Inject constructor(
         var updated = 0
         val skipped = skippedEntries.toMutableList()
         val now = System.currentTimeMillis()
+        // 同一个 csp 类 + 同一个 jar 常被一个订阅复用成多个站点（ext 不同），
+        // 在 TVBox 里它们是并列的独立源；按 (api, jar) 合并会把「哔哔合集/少儿教育/小学课堂…」这类全丢掉。
+        val jarSources = if (entries.any { it.type == SourceType.JAR }) {
+            sourceDao.getAll().filter { it.type == SourceType.JAR.name }.toMutableList()
+        } else {
+            mutableListOf()
+        }
 
         entries.forEach { entry ->
             // Lite 版没有爬虫运行时，订阅里的爬虫源直接跳过，并在导入结果里说明原因
@@ -396,9 +403,13 @@ class SourceRepository @Inject constructor(
                 return@forEach
             }
             val jarUrl = entry.jarUrl?.trim()?.takeIf { it.isNotEmpty() }
+            val entryExt = entry.ext?.takeIf { it.isNotBlank() }
             val existing = if (entry.type == SourceType.JAR) {
-                sourceDao.getByKey(entry.type.name, normalized, jarUrl)
-                    ?: findLegacyJarSource(normalized, jarUrl)
+                jarSources.firstOrNull {
+                    it.apiUrl == normalized &&
+                        it.jarUrl.orEmpty().trim() == jarUrl.orEmpty() &&
+                        it.ext.orEmpty() == entryExt.orEmpty()
+                } ?: findLegacyJarSource(normalized, jarUrl, entryExt)
             } else {
                 sourceDao.getByKey(entry.type.name, normalized, null)
             }
@@ -442,12 +453,13 @@ class SourceRepository @Inject constructor(
      * 旧版本把 `./spider.jar` 这类相对地址原样存进了库，导致打开源时报「找不到 jar 文件」。
      * 重新导入时按「爬虫类名 + jar 文件名」把它们认回同一个源，直接修好地址。
      */
-    private suspend fun findLegacyJarSource(api: String, jarUrl: String?): SourceEntity? {
+    private suspend fun findLegacyJarSource(api: String, jarUrl: String?, ext: String?): SourceEntity? {
         if (jarUrl.isNullOrBlank()) return null
         val fileName = jarUrl.substringBefore(";md5;").trim().substringAfterLast('/')
         return sourceDao.getAll().firstOrNull { entity ->
             entity.type == SourceType.JAR.name &&
                 entity.apiUrl == api &&
+                entity.ext.orEmpty() == ext.orEmpty() &&
                 entity.jarUrl.orEmpty().let { legacy ->
                     !legacy.startsWith("http") &&
                         legacy.substringBefore(";md5;").trim().substringAfterLast('/') == fileName

@@ -34,6 +34,8 @@ public class OkHttp {
     private static final int CACHE = 100 * 1024 * 1024;
     private static final java.net.ProxySelector defaultSelector = java.net.ProxySelector.getDefault();
 
+    private static volatile String userAgent = "";
+
     private boolean proxy;
     private DnsOverHttps dns;
     private OkHttpClient client;
@@ -41,6 +43,18 @@ public class OkHttp {
 
     private static class Loader {
         static volatile OkHttp INSTANCE = new OkHttp();
+    }
+
+    /**
+     * 宿主设置里的「接口 UA」。jar 爬虫内部的请求都走这里的 OkHttpClient，
+     * 请求没自带 UA 时由 RequestInterceptor 补上；不设置就和以前一样由 OkHttp 自己决定。
+     */
+    public static void setUserAgent(String value) {
+        userAgent = value == null ? "" : value.trim();
+    }
+
+    public static String userAgent() {
+        return userAgent;
     }
 
     public static OkHttp get() {

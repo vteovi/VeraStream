@@ -5,9 +5,11 @@ import android.os.Build
 import com.github.catvod.Init
 import com.github.catvod.crawler.JarResourceClassLoader
 import com.github.catvod.crawler.Spider
+import com.github.catvod.net.OkHttp
 import com.github.catvod.utils.Util
 import com.verastream.core.common.AppDispatchers
 import com.verastream.core.common.AppResult
+import com.verastream.core.datastore.SettingsRepository
 import com.verastream.core.model.DataError
 import com.verastream.core.model.Source
 import com.verastream.data.source.maccms.MacCmsPage
@@ -42,6 +44,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class JarSourceClient @Inject constructor(
     @ApplicationContext private val context: Context,
     private val downloads: JarDownloadManager,
+    private val settingsRepository: SettingsRepository,
     private val dispatchers: AppDispatchers,
     private val crashMarker: SourceCrashMarker,
 ) {
@@ -195,6 +198,9 @@ class JarSourceClient @Inject constructor(
         val mutex = locks.getOrPut(key) { Mutex() }
         return mutex.withLock {
             loaders[key]?.let { return@withLock AppResult.Success(it) }
+            // 爬虫内部请求走 thirdparty 的 OkHttp，把设置里的接口 UA 同步过去：
+            // 没有 UA 时不少站点会直接返回 403/空内容，表现为「源加载了但没数据」。
+            runCatching { OkHttp.setUserAgent(settingsRepository.current().userAgent) }
             runCatching {
                 val dexDir = File(context.cacheDir, "jar-dex").apply { if (!exists()) mkdirs() }
                 val loader = createClassLoader(file, dexDir)
