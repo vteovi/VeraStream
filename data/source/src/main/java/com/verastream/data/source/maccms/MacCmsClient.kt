@@ -18,6 +18,20 @@ class MacCmsClient @Inject constructor(
 
     suspend fun fetch(source: Source, url: String, settings: AppSettings): AppResult<MacCmsPage> {
         if (url.isBlank()) return AppResult.Failure(DataError.Parse("接口地址为空"))
+        val primary = request(source, url, settings)
+        if (primary is AppResult.Success) return primary
+        val error = (primary as AppResult.Failure).error
+        // 网络/超时重试没意义；结构性问题（404、返回网页等）再按影枢的做法试 XML 形态：
+        // 有些采集站只在 `provide/vod/at/xml/` 或带 `at=xml` 时返回数据
+        if (error is DataError.Network || error is DataError.Timeout) return primary
+        for (candidate in xmlCandidates(url)) {
+            val retry = request(source, candidate, settings)
+            if (retry is AppResult.Success) return retry
+        }
+        return primary
+    }
+
+    private suspend fun request(source: Source, url: String, settings: AppSettings): AppResult<MacCmsPage> {
         val response = withTimeoutOrNull(settings.readTimeoutMs + TIMEOUT_GRACE_MS) {
             http.getText(url, headers(source, settings))
         } ?: return AppResult.Failure(DataError.Timeout())
@@ -25,6 +39,23 @@ class MacCmsClient @Inject constructor(
             is AppResult.Success -> MacCmsParser.parse(response.value.body)
             is AppResult.Failure -> response
         }
+    }
+
+    /** `provide/vod/` 路径补 `at/xml/`，以及追加 `at=xml` 两种老接口写法。 */
+    private fun xmlCandidates(url: String): List<String> {
+        if (url.contains("at=xml")) return emptyList()
+        val candidates = mutableListOf<String>()
+        val queryStart = url.indexOf('?').let { if (it >= 0) it else url.length }
+        val path = url.substring(0, queryStart)
+        if (path.contains("provide/vod", ignoreCase = true) && !path.contains("at/xml", ignoreCase = true)) {
+            val replaced = path.replaceFirst(
+                Regex("provide/vod/?", RegexOption.IGNORE_CASE),
+                "provide/vod/at/xml/",
+            )
+            if (replaced != path) candidates += replaced + url.substring(queryStart)
+        }
+        candidates += if (queryStart < url.length) "$url&at=xml" else "$url?at=xml"
+        return candidates.distinct()
     }
 
     fun headers(source: Source, settings: AppSettings): Map<String, String> = buildMap {
