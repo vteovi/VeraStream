@@ -35,13 +35,14 @@ internal object MacCmsParser {
             ?: return AppResult.Failure(DataError.Parse("接口返回结构不是 JSON 对象"))
 
         val code = obj.intValue("code")
-        if (code != null && code != 1 && code != 200) {
+        val vods = obj.arrayValue("list").mapNotNull { (it as? JsonObject)?.toVod() }
+        val classes = obj.arrayValue("class").mapNotNull { (it as? JsonObject)?.toClassEntry() }
+        // TVBox 系播放器只看 list，不看 code：有些站在正常返回数据时 code=0 甚至写别的值，
+        // 只要带了列表就照常解析，避免把能用的站判成失败
+        if (code != null && code != 1 && code != 200 && vods.isEmpty() && classes.isEmpty()) {
             val msg = obj.stringValue("msg") ?: "接口返回错误码 $code"
             return AppResult.Failure(DataError.Parse(msg))
         }
-
-        val vods = obj.arrayValue("list").mapNotNull { (it as? JsonObject)?.toVod() }
-        val classes = obj.arrayValue("class").mapNotNull { (it as? JsonObject)?.toClassEntry() }
 
         val page = obj.intValue("page") ?: 1
         val pageCount = (obj.intValue("pagecount") ?: obj.intValue("page_count") ?: 1).coerceAtLeast(1)

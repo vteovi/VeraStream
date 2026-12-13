@@ -61,6 +61,25 @@ object MacCmsUrl {
         mapOf("ac" to if (isXmlApi(apiUrl)) "videolist" else "detail", "ids" to vodId),
     )
 
+    /**
+     * TVBoxOS 的 type 4 采集接口：只认 `ac=detail&filter=true&ext=<base64 {}>`，
+     * 不认 `ac=list` / 普通 `ac=detail`，不带上这些参数会直接返回空。
+     * `ext` 里正常应放筛选条件 base64，我们没解析站点的筛选项，先传空对象。
+     */
+    fun filterList(apiUrl: String, typeId: String?, page: Int): String = build(
+        apiUrl,
+        linkedMapOf(
+            "ac" to "detail",
+            "filter" to "true",
+            "t" to typeId.orEmpty(),
+            "pg" to page.coerceAtLeast(1).toString(),
+            "ext" to EMPTY_FILTER_EXT,
+        ),
+    )
+
+    /** base64("{}") */
+    private const val EMPTY_FILTER_EXT = "e30="
+
     private fun build(apiUrl: String, params: Map<String, String>): String {
         val base = normalizeApiUrl(apiUrl)
         if (base.isEmpty()) return ""
