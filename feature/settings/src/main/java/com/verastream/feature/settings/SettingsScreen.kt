@@ -621,8 +621,8 @@ private fun HeaderDialog(
 private data class HeaderPreset(val label: String, val value: String)
 
 private val USER_AGENT_PRESETS = listOf(
-    HeaderPreset("默认（Chrome 安卓版）", ""),
-    HeaderPreset("TVBox", "okhttp/3.15"),
+    HeaderPreset("默认（TVBox / okhttp/3.15）", ""),
+    HeaderPreset("TVBox（okhttp/3.15）", "okhttp/3.15"),
     HeaderPreset(
         "Edge（Android）",
         "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) " +
@@ -654,7 +654,7 @@ private val REFERER_PRESETS = listOf(
 
 private fun userAgentSummary(value: String): String =
     if (value.isBlank()) {
-        "默认（Chrome 安卓版）"
+        "默认（TVBox / okhttp/3.15）"
     } else {
         USER_AGENT_PRESETS.firstOrNull { it.value == value }?.label ?: value
     }

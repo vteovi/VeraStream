@@ -4,9 +4,15 @@ import com.verastream.core.common.AppResult
 import com.verastream.core.model.DataError
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionSpec
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -63,5 +69,25 @@ object DefaultHttpClientFactory {
         .writeTimeout(20, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .followRedirects(true)
+        // 采集站常见自签 / 过期 / 域名不匹配证书，还有只开 TLS 1.0/1.1 的老服务器。
+        // TVBox、影枢这类播放器都是直接放行，不然用户在别处能用的源在这里握手就失败
+        .sslSocketFactory(UnsafeSsl.socketFactory, UnsafeSsl.trustManager)
+        .hostnameVerifier { _, _ -> true }
+        .connectionSpecs(
+            listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS, ConnectionSpec.CLEARTEXT),
+        )
         .build()
+}
+
+/** 放行所有证书与主机名，仅用于用户自行添加的视频源，不做敏感数据传输。 */
+internal object UnsafeSsl {
+    val trustManager: X509TrustManager = object : X509TrustManager {
+        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+    }
+
+    val socketFactory: SSLSocketFactory = SSLContext.getInstance("TLS").apply {
+        init(null, arrayOf<TrustManager>(trustManager), null)
+    }.socketFactory
 }

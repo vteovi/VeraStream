@@ -29,9 +29,9 @@ data class AppSettings(
     val playerOrientation: PlayerOrientation = PlayerOrientation.FOLLOW_SYSTEM,
 ) {
     companion object {
-        const val DEFAULT_USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
-                "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+        // 与 TVBox 一致的接口 UA：不少采集站按 UA 做客户端白名单，浏览器 UA 会被直接拒绝。
+        // 用户可在设置里改，空值时回退到这里。
+        const val DEFAULT_USER_AGENT = "okhttp/3.15"
 
         const val HOME_MODE_AGGREGATE = "AGGREGATE"
         const val HOME_MODE_SINGLE = "SINGLE"
