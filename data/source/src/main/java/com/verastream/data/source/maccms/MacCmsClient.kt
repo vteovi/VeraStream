@@ -21,10 +21,11 @@ class MacCmsClient @Inject constructor(
         val primary = request(source, url, settings)
         if (primary is AppResult.Success) return primary
         val error = (primary as AppResult.Failure).error
-        // 网络/超时重试没意义；结构性问题（404、返回网页等）再按影枢的做法试 XML 形态：
-        // 有些采集站只在 `provide/vod/at/xml/` 或带 `at=xml` 时返回数据
+        // 网络/超时重试没意义；结构性问题（404、返回网页等）再按影枢的做法换形态重试：
+        // 1. `ac=detail` 换成 XML 接口只认的 `ac=videolist`
+        // 2. 试 `provide/vod/at/xml/` 与追加 `at=xml` 两种老 XML 写法
         if (error is DataError.Network || error is DataError.Timeout) return primary
-        for (candidate in xmlCandidates(url)) {
+        for (candidate in retryCandidates(url)) {
             val retry = request(source, candidate, settings)
             if (retry is AppResult.Success) return retry
         }
@@ -39,6 +40,17 @@ class MacCmsClient @Inject constructor(
             is AppResult.Success -> MacCmsParser.parse(response.value.body)
             is AppResult.Failure -> response
         }
+    }
+
+    /** 结构性失败时按顺序尝试的其它请求形态，按「换参数 → 换 XML 路径 → 加 XML 参数」排列。 */
+    private fun retryCandidates(url: String): List<String> {
+        val candidates = mutableListOf<String>()
+        // XML 接口只认 ac=videolist，JSON 接口也可能只实现了 videolist
+        if (url.contains("ac=detail")) {
+            candidates += url.replace("ac=detail", "ac=videolist")
+        }
+        candidates += xmlCandidates(url)
+        return candidates.distinct().filter { it != url }
     }
 
     /** `provide/vod/` 路径补 `at/xml/`，以及追加 `at=xml` 两种老接口写法。 */
