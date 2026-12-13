@@ -11,7 +11,20 @@ import java.net.URLEncoder
  */
 object MacCmsUrl {
 
-    fun classes(apiUrl: String): String = build(apiUrl, mapOf("ac" to "list"))
+    /**
+     * 是否是 XML 形态的通用接口（TVBox 的 type 0，如 `provide/vod/at/xml/`、`?ac=xml`）。
+     * XML 接口只认 `ac=videolist`（详情 `ids`、搜索 `wd` 也走 videolist），
+     * 发 `ac=detail` / `ac=list` 会返回空或报错，所以地址构造要分支。
+     */
+    fun isXmlApi(apiUrl: String): Boolean {
+        val lower = apiUrl.trim().lowercase()
+        val path = lower.substringBefore('?')
+        return lower.contains("at/xml") || lower.contains("at=xml") ||
+            lower.contains("ac=xml") || path.contains("/xml/") || path.endsWith(".xml")
+    }
+
+    fun classes(apiUrl: String): String =
+        build(apiUrl, mapOf("ac" to if (isXmlApi(apiUrl)) "videolist" else "list"))
 
     fun list(
         apiUrl: String,
@@ -23,7 +36,8 @@ object MacCmsUrl {
         detail: Boolean = true,
     ): String {
         val params = linkedMapOf<String, String>(
-            "ac" to if (detail) "detail" else "videolist",
+            // XML 接口没有 detail 形态，统一用 videolist
+            "ac" to if (detail && !isXmlApi(apiUrl)) "detail" else "videolist",
             "pg" to page.coerceAtLeast(1).toString(),
         )
         typeId?.takeIf { it.isNotBlank() }?.let { params["t"] = it }
@@ -36,7 +50,7 @@ object MacCmsUrl {
     fun search(apiUrl: String, keyword: String, page: Int = 1, detail: Boolean = true): String = build(
         apiUrl,
         linkedMapOf(
-            "ac" to if (detail) "detail" else "videolist",
+            "ac" to if (detail && !isXmlApi(apiUrl)) "detail" else "videolist",
             "wd" to keyword,
             "pg" to page.coerceAtLeast(1).toString(),
         ),
@@ -44,7 +58,7 @@ object MacCmsUrl {
 
     fun detail(apiUrl: String, vodId: String): String = build(
         apiUrl,
-        mapOf("ac" to "detail", "ids" to vodId),
+        mapOf("ac" to if (isXmlApi(apiUrl)) "videolist" else "detail", "ids" to vodId),
     )
 
     private fun build(apiUrl: String, params: Map<String, String>): String {
