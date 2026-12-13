@@ -138,6 +138,11 @@ class SourceRepository @Inject constructor(
                 sortOrder = source.sortOrder,
             )
             categoryDao.deleteBySource(source.id)
+            // 接口地址改过之后旧的检测结论就不作数了，重置成未检测，
+            // 否则从首页 / 体检结果看会一直挂着「不可用」。
+            if (normalized != source.apiUrl) {
+                sourceDao.updateHealth(source.id, SourceHealth.UNKNOWN.name, null, 0, 0)
+            }
             val updated = sourceDao.getById(source.id)?.toModel()
                 ?: return@withContext AppResult.Failure(DataError.Unknown("源不存在"))
             AppResult.Success(updated)
@@ -218,9 +223,9 @@ class SourceRepository @Inject constructor(
     }
 
     /**
-     * 探测一次 `ac=list`，成功记延迟，失败累计失败次数，连续 3 次置为不可用。
-     * 检测结果同步回启用开关：可用就打开，不稳定 / 不可用就关闭；
-     * 源管理页按可用性排序，关闭的源会排到后面。
+     * 探测一次分类接口（采集站会再兜底试一次详情列表），成功记延迟，
+     * 失败累计失败次数，连续 3 次置为不可用。
+     * 检测结果只改健康状态，不动用户手里的启用开关。
      */
     suspend fun checkHealth(source: Source): Source = withContext(dispatchers.io) {
         val settings = settingsRepository.current()
@@ -238,7 +243,19 @@ class SourceRepository @Inject constructor(
                 jsClient.homeContent(source)
             } ?: AppResult.Failure(DataError.Timeout())
 
-            else -> client.fetch(source, MacCmsUrl.classes(source.apiUrl), settings)
+            else -> {
+                // 采集站不一定实现 ac=list：有的只认 ac=detail，用详情第一页再探一次，
+                // 不能因为分类接口不支持就把一个能正常出片的源判成不稳定
+                val listResult = client.fetch(source, MacCmsUrl.classes(source.apiUrl), settings)
+                val usable = listResult is AppResult.Success &&
+                    (listResult.value.classes.isNotEmpty() || listResult.value.vods.isNotEmpty())
+                if (usable) {
+                    listResult
+                } else {
+                    client.fetch(source, MacCmsUrl.list(source.apiUrl, null, 1), settings)
+                        .takeIf { it is AppResult.Success } ?: listResult
+                }
+            }
         }
         val latency = System.currentTimeMillis() - startedAt
         val now = System.currentTimeMillis()
@@ -246,9 +263,7 @@ class SourceRepository @Inject constructor(
         when (result) {
             is AppResult.Success -> {
                 sourceDao.updateHealth(source.id, SourceHealth.OK.name, latency, now, 0)
-                sourceDao.setEnabled(source.id, true)
                 source.copy(
-                    enabled = true,
                     health = SourceHealth.OK,
                     latencyMs = latency,
                     lastCheckedAt = now,
@@ -260,9 +275,7 @@ class SourceRepository @Inject constructor(
                 val failCount = source.failCount + 1
                 val health = if (failCount >= DEAD_THRESHOLD) SourceHealth.DEAD else SourceHealth.DEGRADED
                 sourceDao.updateHealth(source.id, health.name, source.latencyMs, now, failCount)
-                sourceDao.setEnabled(source.id, false)
                 source.copy(
-                    enabled = false,
                     health = health,
                     lastCheckedAt = now,
                     failCount = failCount,

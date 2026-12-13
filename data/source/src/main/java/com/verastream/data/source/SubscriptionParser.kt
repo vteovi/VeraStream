@@ -303,14 +303,15 @@ class SubscriptionParser @Inject constructor() {
     private fun isHttpUrl(value: String): Boolean =
         value.startsWith("http://") || value.startsWith("https://")
 
-    /** 苹果CMS 采集接口的常见形态：`api.php/provide/vod`、`api.php/v1.vod`、`/api/provide/vod/` 等。 */
+    /** 苹果CMS 采集接口的常见形态；判断口径与影枢一致：带 api / .php / provide/vod 都算。 */
     private fun looksLikeMacCms(api: String): Boolean {
         val lower = api.lowercase()
         return lower.contains("provide/vod") ||
             lower.contains("api.php") ||
             lower.contains("v1.vod") ||
             lower.contains("ajax/data") ||
-            (lower.contains(".php") && (lower.contains("api") || lower.contains("vod")))
+            lower.contains("api") ||
+            lower.contains(".php")
     }
 
     /** `ext` 可能是对象、数组或纯字符串，统一转成爬虫 init 需要的字符串。 */
