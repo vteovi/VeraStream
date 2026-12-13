@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.verastream.core.common.AppResult
+import com.verastream.core.model.DataError
 import com.verastream.core.model.Source
 import com.verastream.core.model.SourceHealth
 import com.verastream.data.source.ImportSummary
@@ -133,10 +134,11 @@ class SourcesViewModel @Inject constructor(
     }
 
     /** 编辑源：改名称与接口地址，保存后清掉旧分类缓存、重置检测状态。 */
-    fun updateSource(source: Source, name: String, apiUrl: String) {
+    fun updateSource(source: Source, name: String, apiUrl: String, onSaved: () -> Unit = {}) {
         viewModelScope.launch {
             _uiState.update { it.copy(busy = true) }
-            val result = sourceRepository.updateSource(source.copy(name = name), apiUrl)
+            val result = runCatching { sourceRepository.updateSource(source.copy(name = name), apiUrl) }
+                .getOrElse { AppResult.Failure(DataError.Unknown(it.message ?: "保存失败")) }
             _uiState.update {
                 it.copy(
                     busy = false,
@@ -146,6 +148,8 @@ class SourcesViewModel @Inject constructor(
                     },
                 )
             }
+            // 保存失败时保留编辑框，让用户能看到原因并继续改，而不是以为已经存上了
+            if (result is AppResult.Success) onSaved()
         }
     }
 
