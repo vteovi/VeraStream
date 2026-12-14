@@ -34,11 +34,14 @@ import com.verastream.data.source.maccms.PlayPageResolver
 import com.verastream.data.source.maccms.cleanDescription
 import com.verastream.data.source.maccms.toSummary
 import com.verastream.data.source.maccms.toVodPage
+import com.verastream.data.source.parse.ParseApiStore
 import com.verastream.data.source.py.PySourceClient
 import java.net.URI
 import java.util.Collections
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -85,6 +88,7 @@ class VodRepository @Inject constructor(
     private val feedCache: HomeFeedCache,
     private val browseCache: BrowseCache,
     private val detailCache: DetailCache,
+    private val parseApiStore: ParseApiStore,
     private val dispatchers: AppDispatchers,
 ) {
 
@@ -352,42 +356,116 @@ class VodRepository @Inject constructor(
                 settings = settingsRepository.current(),
             )
         }
-        when (result) {
-            is AppResult.Success -> {
-                // 有的爬虫（IPTV 类 JS 源最典型）详情里回传的 vod_id 会和请求时的 id 不一致：
-                // 比如 `分组$$$订阅地址` 只回传 `分组`。这里必须以请求时的 id 为准，
-                // 否则播放页、收藏、历史都会拿这个残缺 id 再回源取详情，脚本直接报错。
-                val vod = result.value.vods.firstOrNull()
-                    ?.let { it.copy(vodId = vodId) }
-                    ?: return@withContext AppResult.Failure(DataError.Empty("该源没有返回影片详情"))
-                sourceRepository.recordOutcome(source, true)
-                val lines = MacCmsPlayUrlParser.parse(
-                    playFrom = vod.playFrom,
-                    playUrl = vod.playUrl,
-                    playNote = vod.playNote,
-                    origin = originOf(source.apiUrl),
-                )
-                val detail = VodDetail(
-                    summary = preferredPoster(
-                        source,
-                        vod.copy(pic = fixedPoster(source, vod.pic)).toSummary(source),
-                    ),
-                    director = vod.director,
-                    actors = vod.actor,
-                    content = cleanDescription(vod.content),
-                    // m3u8 线路兼容性最好，稳定排序到最前（详情页与播放页共用此顺序，索引才一致）
-                    lines = lines.sortedByDescending { it.hasPlayableM3u8 },
-                )
-                // 存一份详情，下次进同一部影片先渲染缓存
-                detailCache.write(detail)
-                AppResult.Success(detail)
-            }
-
-            is AppResult.Failure -> {
-                sourceRepository.recordOutcome(source, false)
-                result
+        if (result is AppResult.Failure) {
+            sourceRepository.recordOutcome(source, false)
+            return@withContext result
+        }
+        // 有的爬虫（IPTV 类 JS 源最典型）详情里回传的 vod_id 会和请求时的 id 不一致：
+        // 比如 `分组$$$订阅地址` 只回传 `分组`。这里必须以请求时的 id 为准，
+        // 否则播放页、收藏、历史都会拿这个残缺 id 再回源取详情，脚本直接报错。
+        var vod = (result as AppResult.Success).value.vods.firstOrNull()?.copy(vodId = vodId)
+        var lines = vod?.let { parseLines(it, source) }.orEmpty()
+        // 爬虫 / JS 源的详情常常只给影片信息、不给播放字段（直播类的尤其常见）。
+        // TVBox 遇到这种详情会按 ext 里的站点地址直连一次采集接口再取，这里做同样的事，
+        // 否则界面只能停在没有线路的状态上。
+        if (source.type != SourceType.CMS && lines.isEmpty()) {
+            val fallback = fallbackDetail(source, vodId)
+            val fallbackLines = fallback?.let { parseLines(it, source) }.orEmpty()
+            if (fallback != null && fallbackLines.isNotEmpty()) {
+                vod = fallback
+                lines = fallbackLines
             }
         }
+        if (vod == null) {
+            sourceRepository.recordOutcome(source, false)
+            return@withContext AppResult.Failure(DataError.Empty("该源没有返回影片详情"))
+        }
+        sourceRepository.recordOutcome(source, true)
+        val detail = VodDetail(
+            summary = preferredPoster(
+                source,
+                vod.copy(pic = fixedPoster(source, vod.pic)).toSummary(source),
+            ),
+            director = vod.director,
+            actors = vod.actor,
+            content = cleanDescription(vod.content),
+            // m3u8 线路兼容性最好，稳定排序到最前（详情页与播放页共用此顺序，索引才一致）
+            lines = lines.sortedByDescending { it.hasPlayableM3u8 },
+        )
+        // 存一份详情，下次进同一部影片先渲染缓存
+        detailCache.write(detail)
+        AppResult.Success(detail)
+    }
+
+    /** 把影片的 `vod_play_from` / `vod_play_url` 解析成播放线路。 */
+    private fun parseLines(vod: MacCmsVod, source: Source): List<PlayLine> =
+        MacCmsPlayUrlParser.parse(
+            playFrom = vod.playFrom,
+            playUrl = vod.playUrl,
+            playNote = vod.playNote,
+            origin = originOf(source.apiUrl),
+        )
+
+    /**
+     * 蜘蛛详情兜底：与 TVBox 的 `fallbackDetail` 同一套策略。
+     *
+     * 爬虫 / JS 源详情里没有播放字段时，按 `ext` 里的站点地址直接请求该站的详情接口
+     * （App 接口 / `?ac=detail&ids=`），能拿到带播放地址的数据就继续用。
+     * 这类接口普遍按 User-Agent 放行，UA 与 TVBox 保持一致。
+     */
+    private suspend fun fallbackDetail(source: Source, vodId: String): MacCmsVod? {
+        val ext = source.ext.orEmpty().split("###").first().trim()
+        if (!ext.startsWith("http://") && !ext.startsWith("https://")) return null
+        val urls = buildList {
+            if (ext.contains("api.php/app") || ext.contains("xgapp")) {
+                add(ext + (if (ext.endsWith("/")) "" else "/") + "video_detail?id=" + vodId)
+            } else if (ext.contains(".vod")) {
+                add("$ext/detail?vod_id=$vodId")
+            }
+            add(ext + (if (ext.contains("?")) "&" else "?") + "ac=detail&ids=" + vodId)
+        }
+        val headers = mapOf("User-Agent" to FALLBACK_DETAIL_UA)
+        urls.forEach { url ->
+            val body = (http.getText(url, headers) as? AppResult.Success)?.value?.body.orEmpty()
+            parseFallbackDetail(body)?.let { return it }
+        }
+        return null
+    }
+
+    /** 详情兜底返回：`data.list[0]` / `data` 本身 / `list[0]` 都可能，只认带播放字段的那条。 */
+    private fun parseFallbackDetail(body: String): MacCmsVod? {
+        if (body.isBlank()) return null
+        val root = runCatching { org.json.JSONObject(body) }.getOrNull() ?: return null
+        val data = root.optJSONObject("data")
+        val item = data?.optJSONArray("list")?.optJSONObject(0)
+            ?: data?.takeIf { it.has("vod_play_url") || it.has("vod_play_from") }
+            ?: root.optJSONArray("list")?.optJSONObject(0)
+            ?: return null
+        if (!item.has("vod_play_url") && !item.has("vod_play_from")) return null
+        val vodId = item.opt("vod_id")?.toString()?.takeIf { it.isNotBlank() }
+            ?: item.opt("id")?.toString()?.takeIf { it.isNotBlank() }
+            ?: return null
+        val name = item.opt("vod_name")?.toString()?.takeIf { it.isNotBlank() }
+            ?: item.opt("name")?.toString()?.takeIf { it.isNotBlank() }
+            ?: return null
+        fun text(vararg keys: String): String? = keys.firstNotNullOfOrNull { key ->
+            item.opt(key)?.toString()?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
+        }
+        return MacCmsVod(
+            vodId = vodId,
+            name = name,
+            pic = text("vod_pic", "pic"),
+            remarks = text("vod_remarks", "remarks"),
+            year = text("vod_year", "year"),
+            area = text("vod_area", "area"),
+            typeName = text("type_name", "type"),
+            actor = text("vod_actor", "actor"),
+            director = text("vod_director", "director"),
+            content = text("vod_content", "content", "desc"),
+            playFrom = text("vod_play_from", "play_from"),
+            playUrl = text("vod_play_url", "play_url"),
+            playNote = text("vod_play_note", "play_note"),
+        )
     }
 
     /** 解析播放目标：拉详情并按线路/分集索引定位，索引越界时回退到第一项。 */
@@ -484,16 +562,109 @@ class VodRepository @Inject constructor(
 
         val mediaUrl = page?.body?.let(PlayPageResolver::extractMediaUrl)
             ?: probeIndexPlaylist(episode.url, headers)
-            // 静态解析不出来也不要直接报错：播放页里多半是 JS 动态加载的，交给播放器用 WebView 嗅探
-            ?: return AppResult.Success(
+        if (mediaUrl == null) {
+            // 播放页源码里没有直链：先按订阅里的解析接口（TVBox 的 parses）试一次，
+            // 还是不行才交给播放器用 WebView 嗅探
+            when (val parsed = resolveByParseApi(line.name, episode.url)) {
+                is ParseTarget.Media -> return AppResult.Success(
+                    PlayPage(
+                        detail.replacingEpisode(
+                            lineIndex,
+                            episodeIndex,
+                            parsed.url,
+                            headers + parsed.headers,
+                        ),
+                    ),
+                )
+
+                is ParseTarget.WebPage -> return AppResult.Success(
+                    PlayPage(detail = detail, sniffUrl = parsed.url, sniffHeaders = headers),
+                )
+
+                null -> Unit
+            }
+            // 播放页里多半是 JS 动态加载的，交给播放器用 WebView 嗅探
+            return AppResult.Success(
                 PlayPage(detail = detail, sniffUrl = episode.url, sniffHeaders = headers),
             )
+        }
 
         val episodes = line.episodes.toMutableList()
         episodes[episodeIndex] = episode.copy(url = mediaUrl)
         val lines = detail.lines.toMutableList()
         lines[lineIndex] = line.copy(episodes = episodes)
         return AppResult.Success(PlayPage(detail.copy(lines = lines)))
+    }
+
+    /** 解析接口的解析结果：直链（带请求头），或需要嗅探的网页。 */
+    private sealed interface ParseTarget {
+        data class Media(val url: String, val headers: Map<String, String>) : ParseTarget
+        data class WebPage(val url: String) : ParseTarget
+    }
+
+    /**
+     * 用订阅里的解析接口解析播放页，对齐 TVBox 的 `parses` / `SuperParse`：
+     * `type = 1` 是 JSON 接口，并发请求直到有一个给出真实地址；
+     * `type = 0` 是网页解析，把「接口地址 + 播放页」交给 WebView 嗅探。
+     * [flag] 是线路名，接口 `ext` 里声明了 `{"flag":[...]}` 时只用于这些线路。
+     */
+    private suspend fun resolveByParseApi(flag: String, pageUrl: String): ParseTarget? {
+        val apis = parseApiStore.read()
+        if (apis.isEmpty()) return null
+        // 有接口声明自己适用于这条线路时只在它们中间选，一个都没声明就全部尝试
+        val candidates = apis.filter { matchesFlag(it, flag) }.ifEmpty { apis }
+        val jsonApis = candidates.filter { it.type == 1 && it.url.isNotBlank() }
+        if (jsonApis.isNotEmpty()) {
+            val hit = coroutineScope {
+                jsonApis.map { api -> async(dispatchers.io) { callJsonParse(api, pageUrl) } }
+                    .awaitAll()
+                    .firstOrNull { it != null }
+            }
+            if (hit != null) return hit
+        }
+        return candidates.firstOrNull { it.type == 0 && it.url.isNotBlank() }
+            ?.let { ParseTarget.WebPage(joinParseUrl(it.url, pageUrl)) }
+    }
+
+    /** 接口的 `ext` 里可以写 `{"flag":["线路名"]}`，表示它只用于这些线路。 */
+    private fun matchesFlag(api: com.verastream.core.model.ParseApi, flag: String): Boolean {
+        val ext = api.ext.orEmpty()
+        if (!ext.contains("flag")) return false
+        return runCatching {
+            val array = org.json.JSONObject(ext).optJSONArray("flag") ?: return@runCatching false
+            (0 until array.length()).any { array.optString(it) == flag }
+        }.getOrDefault(false)
+    }
+
+    /** JSON 解析接口：请求 `接口地址 + 播放页`，从 `{url}` / `{data:{url}}` 里取真实地址。 */
+    private suspend fun callJsonParse(
+        api: com.verastream.core.model.ParseApi,
+        pageUrl: String,
+    ): ParseTarget.Media? {
+        val body = withTimeoutOrNull(PARSE_API_TIMEOUT_MS) {
+            http.getText(joinParseUrl(api.url, pageUrl))
+        }?.let { (it as? AppResult.Success)?.value?.body } ?: return null
+        val root = runCatching { org.json.JSONObject(body) }.getOrNull() ?: return null
+        val playUrl = root.optJSONObject("data")?.optString("url").orEmpty()
+            .ifBlank { root.optString("url") }
+            .trim()
+        if (!playUrl.startsWith("http://") && !playUrl.startsWith("https://")) return null
+        // 接口把原地址原样返回，说明它也没解析出东西
+        if (playUrl == pageUrl) return null
+        val headers = buildMap {
+            root.optString("user-agent").trim().takeIf { it.isNotEmpty() }
+                ?.let { put("User-Agent", it) }
+            root.optString("referer").trim().takeIf { it.isNotEmpty() }
+                ?.let { put("Referer", it) }
+        }
+        return ParseTarget.Media(playUrl, headers)
+    }
+
+    /** 解析接口普遍写成 `https://jx.xxx/?url=`，直接把播放页拼在后面即可。 */
+    private fun joinParseUrl(base: String, target: String): String {
+        val trimmed = base.trim()
+        if (trimmed.contains("{url}")) return trimmed.replace("{url}", target)
+        return trimmed + target
     }
 
     /** 检查 `<播放页>/index.m3u8` 是不是真的播放列表，是就返回这个地址。 */
@@ -713,5 +884,11 @@ class VodRepository @Inject constructor(
 
         /** 列表海报最多记这么多条，够覆盖最近浏览过的内容即可。 */
         const val MAX_REMEMBERED_POSTERS = 1_500
+
+        /** 蜘蛛详情兜底的 UA：这类 App 接口按它放行，与 TVBox 保持一致。 */
+        const val FALLBACK_DETAIL_UA = "Dart/2.14 (dart:io);LoamenWebKit/524"
+
+        /** 单个解析接口最多等这么久，等不到就当它不可用（多个接口并发，不叠加）。 */
+        const val PARSE_API_TIMEOUT_MS = 6_000L
     }
 }

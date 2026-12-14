@@ -4,6 +4,7 @@ import com.verastream.core.common.AppResult
 import com.verastream.core.common.normalizeApiUrl
 import com.verastream.core.model.DataError
 import com.verastream.core.model.LiveSource
+import com.verastream.core.model.ParseApi
 import com.verastream.core.model.SourceType
 import com.verastream.core.model.SubscriptionEntry
 import com.verastream.core.model.SubscriptionParseResult
@@ -220,7 +221,34 @@ class SubscriptionParser @Inject constructor() {
                 else -> entries += SubscriptionEntry(name = name, api = resolved, enabled = true)
             }
         }
-        return dedupe(SubscriptionParseResult(entries, skipped, collectSubscriptionUrls(root), collectLives(root)))
+        return dedupe(
+            SubscriptionParseResult(
+                entries = entries,
+                skipped = skipped,
+                subscriptionUrls = collectSubscriptionUrls(root),
+                lives = collectLives(root),
+                parses = collectParses(root),
+            ),
+        )
+    }
+
+    /**
+     * TVBox 配置里的网页解析接口 `parses`：`{name, type, url, ext}`。
+     * `url` 可以是相对路径（多仓里常见 `./parse/xxx`），由导入层按配置地址补全。
+     */
+    private fun collectParses(root: JsonObject): List<ParseApi> {
+        val array = root["parses"] as? JsonArray ?: return emptyList()
+        return array.mapNotNull { element ->
+            val obj = element as? JsonObject ?: return@mapNotNull null
+            val name = obj.str("name") ?: return@mapNotNull null
+            val url = obj.str("url") ?: return@mapNotNull null
+            ParseApi(
+                name = name,
+                type = obj.int("type") ?: 0,
+                url = url,
+                ext = extText(obj["ext"]),
+            )
+        }.distinctBy { it.name + "|" + it.url }
     }
 
     /**

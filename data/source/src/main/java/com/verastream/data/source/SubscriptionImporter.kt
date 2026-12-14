@@ -4,11 +4,13 @@ import com.verastream.core.common.AppResult
 import com.verastream.core.datastore.SettingsRepository
 import com.verastream.core.model.DataError
 import com.verastream.core.model.LiveSource
+import com.verastream.core.model.ParseApi
 import com.verastream.core.model.SourceType
 import com.verastream.core.model.SubscriptionEntry
 import com.verastream.core.model.SubscriptionParseResult
 import com.verastream.data.source.jar.JarDownloadManager
 import com.verastream.data.source.live.LiveSourceStore
+import com.verastream.data.source.parse.ParseApiStore
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -24,6 +26,7 @@ class SubscriptionImporter @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val jarDownloads: JarDownloadManager,
     private val liveSourceStore: LiveSourceStore,
+    private val parseApiStore: ParseApiStore,
 ) {
 
     suspend fun importFromLink(link: String): AppResult<ImportSummary> {
@@ -31,6 +34,7 @@ class SubscriptionImporter @Inject constructor(
         val entries = mutableListOf<SubscriptionEntry>()
         val skipped = mutableListOf<SubscriptionParseResult.SkippedEntry>()
         val lives = mutableListOf<LiveSource>()
+        val parses = mutableListOf<ParseApi>()
         val visited = mutableSetOf<String>()
 
         suspend fun walk(url: String, depth: Int) {
@@ -53,6 +57,8 @@ class SubscriptionImporter @Inject constructor(
                     entries += resolveLocations(parsed.value.entries, fetched.configUrl)
                     skipped += parsed.value.skipped
                     lives += parsed.value.lives
+                    // 解析接口的地址也可能写成相对路径，按拉到这个配置的地址补全
+                    parses += parsed.value.parses.map { it.copy(url = resolveUrl(it.url, fetched.configUrl)) }
                     parsed.value.subscriptionUrls
                         .take(MAX_SUB_CONFIGS)
                         .forEach { walk(resolveUrl(it, fetched.configUrl), depth + 1) }
@@ -64,6 +70,7 @@ class SubscriptionImporter @Inject constructor(
 
         // 订阅里可能只有直播没有点播站点，先把直播源记下来再判断是否报错
         liveSourceStore.merge(lives)
+        parseApiStore.merge(parses)
 
         if (entries.isEmpty()) {
             return AppResult.Failure(DataError.Parse(skipped.firstOrNull()?.reason ?: "没有解析到可用的源"))
