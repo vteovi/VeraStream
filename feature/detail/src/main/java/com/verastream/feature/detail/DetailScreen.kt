@@ -120,19 +120,6 @@ fun DetailScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // 当前源给不出内容（爬虫详情拿不到 / 一条线路都没有）时，带着片名直接跳聚合搜索，
-    // 与 TVBox 的做法一致：与其停在一片空白上，不如让用户在其它源里找同一部片
-    val fallbackKeyword = state.fallbackKeyword
-    LaunchedEffect(fallbackKeyword) {
-        if (fallbackKeyword.isNullOrBlank()) return@LaunchedEffect
-        Toast.makeText(
-            context,
-            "当前源没有「$fallbackKeyword」的详情，已为你聚合搜索",
-            Toast.LENGTH_SHORT,
-        ).show()
-        onOpenSearch(fallbackKeyword)
-    }
-
     /** 解析出最终地址后拉起外部播放器：设置里选了就直达，没选弹系统选择器。 */
     fun launchExternalPlay(episodeIndex: Int?, fromResume: Boolean) {
         scope.launch {
@@ -195,7 +182,22 @@ fun DetailScreen(
         Box(Modifier.fillMaxSize().padding(padding)) {
             val detail = state.detail
             when {
-                state.error != null && detail == null -> ErrorState(state.error!!, viewModel::load)
+                // 内容层面的失败（源里没有这部片、爬虫返回无法解析）：留在本页提示，
+                // 需要换源时由用户自己点按钮去聚合搜索，不再自动跳走
+                state.error != null && detail == null -> Column(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(Modifier.weight(1f)) { ErrorState(state.error!!, viewModel::load) }
+                    state.fallbackKeyword?.takeIf { it.isNotBlank() }?.let { keyword ->
+                        OutlinedButton(
+                            onClick = { onOpenSearch(keyword) },
+                            modifier = Modifier.padding(bottom = 32.dp),
+                        ) {
+                            Text("在其它源搜索「$keyword」")
+                        }
+                    }
+                }
                 state.loading && detail == null -> Box(
                     Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
@@ -206,6 +208,8 @@ fun DetailScreen(
                 detail != null -> DetailContent(
                     detail = detail,
                     state = state,
+                    fallbackKeyword = state.fallbackKeyword,
+                    onOpenSearch = onOpenSearch,
                     onSelectLine = viewModel::selectLine,
                     onToggleExternal = viewModel::setUseExternalPlayer,
                     onTogglePlaylist = viewModel::setExternalPlaylist,
@@ -235,6 +239,8 @@ fun DetailScreen(
 private fun DetailContent(
     detail: VodDetail,
     state: DetailUiState,
+    fallbackKeyword: String?,
+    onOpenSearch: (String) -> Unit,
     onSelectLine: (Int) -> Unit,
     onToggleExternal: (Boolean) -> Unit,
     onTogglePlaylist: (Boolean) -> Unit,
@@ -461,7 +467,11 @@ private fun DetailContent(
                             )
                         }
                     }
-                    Button(onClick = onPlayMain, modifier = Modifier.weight(1f)) {
+                    Button(
+                        onClick = onPlayMain,
+                        enabled = detail.lines.isNotEmpty(),
+                        modifier = Modifier.weight(1f),
+                    ) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null)
                         Text(
                             text = if (state.hasResume) "继续观看" else "开始播放",
@@ -561,13 +571,44 @@ private fun DetailContent(
             }
         }
 
-        item {
-            Text(
-                text = "选集",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
+        // 这个源一条线路都没给出来：留在详情页说明情况，想换源时再点按钮，
+        // 不再进入详情就自动跳到搜索页
+        if (detail.lines.isEmpty()) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .background(
+                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f),
+                            RoundedCornerShape(12.dp),
+                        )
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "该源没有返回可播放的线路",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    fallbackKeyword?.takeIf { it.isNotBlank() }?.let { keyword ->
+                        OutlinedButton(onClick = { onOpenSearch(keyword) }) {
+                            Text("在其它源搜索「$keyword」")
+                        }
+                    }
+                }
+            }
+        }
+
+        if (detail.lines.isNotEmpty()) {
+            item {
+                Text(
+                    text = "选集",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
         }
 
         items(episodes.chunked(columns)) { row ->
@@ -598,7 +639,8 @@ private fun DetailContent(
             }
         }
 
-        if (episodes.isEmpty()) {
+        // 线路存在但当前这条没有分集时才提示，线路本身为空的情况上面已经说明过
+        if (episodes.isEmpty() && detail.lines.isNotEmpty()) {
             item {
                 Text(
                     text = "该线路没有可播放的分集",
