@@ -343,7 +343,11 @@ class VodRepository @Inject constructor(
         }
         when (result) {
             is AppResult.Success -> {
+                // 有的爬虫（IPTV 类 JS 源最典型）详情里回传的 vod_id 会和请求时的 id 不一致：
+                // 比如 `分组$$$订阅地址` 只回传 `分组`。这里必须以请求时的 id 为准，
+                // 否则播放页、收藏、历史都会拿这个残缺 id 再回源取详情，脚本直接报错。
                 val vod = result.value.vods.firstOrNull()
+                    ?.let { it.copy(vodId = vodId) }
                     ?: return@withContext AppResult.Failure(DataError.Empty("该源没有返回影片详情"))
                 sourceRepository.recordOutcome(source, true)
                 val lines = MacCmsPlayUrlParser.parse(
