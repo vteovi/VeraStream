@@ -32,6 +32,12 @@ data class PlayerUiState(
     val castAvailable: Boolean = false,
     /** 当前是否投屏播放。 */
     val casting: Boolean = false,
+    /** 正在用 WebView 嗅探真实播放地址，界面显示嗅探层。 */
+    val sniffing: Boolean = false,
+    /** 需要嗅探的网页播放页地址。 */
+    val sniffPageUrl: String? = null,
+    /** 加载嗅探网页时要带的请求头。 */
+    val sniffHeaders: Map<String, String> = emptyMap(),
 ) {
     val line: PlayLine? get() = detail?.lines?.getOrNull(lineIndex)
     val episode: Episode? get() = line?.episodes?.getOrNull(episodeIndex)

@@ -24,12 +24,18 @@ internal object TvBoxJson {
         )
     }
 
-    /** `parse` 非 0 表示还需要网页解析（嗅探）才能拿到媒体地址，这里直接放弃。 */
+    /**
+     * `parse` 非 0 表示还需要网页解析（嗅探）才能拿到媒体地址：
+     * 这类规则（drpy 的 `二级:'*'`）只给一个播放页地址，交给播放器用 WebView 嗅探真实流。
+     */
     fun playback(json: String): JarPlayback? {
         val root = JSONObject(json)
-        if ((root.int("parse") ?: 0) != 0) return null
         val url = root.str("url") ?: root.str("playUrl") ?: return null
-        return JarPlayback(url = fixScheme(url), headers = headers(root.opt("header")))
+        return JarPlayback(
+            url = fixScheme(url),
+            headers = headers(root.opt("header")),
+            needSniff = (root.int("parse") ?: 0) != 0,
+        )
     }
 
     private fun headers(element: Any?): Map<String, String> = when (element) {

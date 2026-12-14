@@ -129,6 +129,8 @@ class PlayerActivity : FragmentActivity() {
                     onRetry = engine.controller::retry,
                     onToggleOrientation = ::toggleOrientation,
                     onEnterPip = ::enterPip,
+                    onSniffed = engine.controller::startSniffed,
+                    onSniffFailed = engine.controller::sniffFailed,
                     pipSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                         packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE),
                 )

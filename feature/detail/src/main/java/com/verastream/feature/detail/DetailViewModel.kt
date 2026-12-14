@@ -4,9 +4,11 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.verastream.core.common.AppResult
+import com.verastream.core.database.dao.SourceDao
 import com.verastream.core.datastore.SettingsRepository
 import com.verastream.core.model.DataError
 import com.verastream.core.model.PlaybackTarget
+import com.verastream.core.model.SourceType
 import com.verastream.core.model.VodDetail
 import com.verastream.core.model.WatchHistoryEntry
 import com.verastream.data.library.FavoriteRepository
@@ -57,6 +59,7 @@ class DetailViewModel @Inject constructor(
     private val favoriteRepository: FavoriteRepository,
     private val historyRepository: HistoryRepository,
     private val settingsRepository: SettingsRepository,
+    private val sourceDao: SourceDao,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
@@ -123,6 +126,8 @@ class DetailViewModel @Inject constructor(
             }
 
             // 第二步：后台刷新；已经有内容时静默替换，失败也继续显示旧内容
+            // 只有采集源才用聚合搜索兜底：爬虫 / JS 规则源失败多数是规则要网页嗅探或临时抽风，留在本页重试更合适
+            val cmsFallback = sourceDao.getById(sourceId)?.type == SourceType.CMS.name
             when (val result = vodRepository.detail(sourceId, vodId)) {
                 is AppResult.Success -> _uiState.update {
                     it.copy(
@@ -135,7 +140,7 @@ class DetailViewModel @Inject constructor(
                         ),
                         // 一条线路都没有，说明这个源给不出能播的内容，同样引导去其它源
                         fallbackKeyword = vodTitle.takeIf { name ->
-                            name.isNotBlank() && result.value.lines.isEmpty()
+                            cmsFallback && name.isNotBlank() && result.value.lines.isEmpty()
                         },
                     )
                 }
@@ -149,7 +154,7 @@ class DetailViewModel @Inject constructor(
                             error = result.error,
                             // 网络/超时是临时故障，留在本页重试；内容层面的失败才转去聚合搜索
                             fallbackKeyword = vodTitle.takeIf { name ->
-                                name.isNotBlank() && result.error.isMissingContent()
+                                cmsFallback && name.isNotBlank() && result.error.isMissingContent()
                             },
                         )
                     }

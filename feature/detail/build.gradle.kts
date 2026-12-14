@@ -41,6 +41,7 @@ dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:common"))
     implementation(project(":core:ui"))
+    implementation(project(":core:database"))
     implementation(project(":core:datastore"))
     implementation(project(":data:source"))
     implementation(project(":data:library"))
