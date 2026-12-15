@@ -25,8 +25,8 @@ data class AppSettings(
     val homeMode: String = HOME_MODE_AGGREGATE,
     /** 单源首页当前选中的源 id；0 表示还没选过，取第一个启用的源。 */
     val singleHomeSourceId: Long = 0L,
-    /** 播放时的屏幕方向策略。 */
-    val playerOrientation: PlayerOrientation = PlayerOrientation.FOLLOW_SYSTEM,
+    /** 播放时的屏幕方向策略：默认按画面比例走（竖屏短剧竖着看、横屏片子横着看）。 */
+    val playerOrientation: PlayerOrientation = PlayerOrientation.FOLLOW_VIDEO,
 ) {
     companion object {
         // 与 TVBox 一致的接口 UA：不少采集站按 UA 做客户端白名单，浏览器 UA 会被直接拒绝。
