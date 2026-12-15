@@ -971,23 +971,31 @@ private val SNIFF_SCRIPT = """
 (function() {
     if (window.__vsInstalled) { return; }
     window.__vsInstalled = true;
+    var sent = {};
+    var SUFFIX = ['.m3u8', '.flv', '.mp4', '.m4v', '.mpd', '.m4a'];
     function normalize(u) {
         if (!u || typeof u !== 'string') { return ''; }
         if (u.indexOf('http://') !== 0 && u.indexOf('https://') !== 0) { return ''; }
-        return u;
+        var lower = u.toLowerCase();
+        for (var i = 0; i < SUFFIX.length; i++) {
+            if (lower.indexOf(SUFFIX[i]) >= 0) { return u; }
+        }
+        return '';
     }
     function report(u) {
         var url = normalize(u);
-        if (!url) { return; }
+        if (!url || sent[url]) { return; }
+        sent[url] = 1;
         try { window.__vsSniff(url); } catch (e) {}
     }
     function scan() {
-        var nodes = document.querySelectorAll('video, audio, source');
-        for (var i = 0; i < nodes.length; i++) {
-            report(nodes[i].currentSrc);
-            report(nodes[i].src);
-            report(nodes[i].getAttribute('src'));
-        }
+        try {
+            var nodes = document.querySelectorAll('video');
+            for (var i = 0; i < nodes.length && i < 8; i++) {
+                report(nodes[i].currentSrc);
+                report(nodes[i].src);
+            }
+        } catch (e) {}
     }
     var nativePlay = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = function() {
@@ -1008,34 +1016,22 @@ private val SNIFF_SCRIPT = """
             }
         });
     }
-    try {
-        new MutationObserver(scan).observe(document.documentElement, {
-            childList: true, subtree: true, attributes: true, attributeFilter: ['src']
-        });
-    } catch (e) {}
-    setInterval(scan, 1000);
-    // 有的站把播放器藏在「开始播放」按钮后面，不点一下永远不拉流（斗鱼网页版就是）
-    var clickTries = 0;
-    var clickTimer = setInterval(function() {
-        clickTries++;
-        if (clickTries > 25) { clearInterval(clickTimer); return; }
+    // 轻量兜底：只在开头几个时间点扫一遍并静音试播，不做全文档观察、也不乱点页面元素。
+    // 之前那套 MutationObserver(attributes) + 每秒全量扫描 + 频繁跨进程回调，
+    // 会把渲染线程占死，斗鱼这类重页面直接白屏，播放器根本初始化不出来。
+    var tries = 0;
+    var timer = setInterval(function() {
+        tries++;
+        if (tries > 4) { clearInterval(timer); return; }
+        scan();
         try {
-            var playing = document.querySelector('video');
-            if (playing && playing.currentSrc) { clearInterval(clickTimer); return; }
-            if (playing) {
-                playing.muted = true;
-                if (playing.paused) { playing.play(); }
-            }
-            var selectors = ['.dv-player-start', '.player-start', '.play-btn', '.playBtn',
-                             '.xgplayer-play', '.dplayer-play-icon', '.vjs-big-play-button',
-                             '[class*="play-btn"]', '[class*="playBtn"]'];
-            for (var i = 0; i < selectors.length; i++) {
-                var button = document.querySelector(selectors[i]);
-                if (button) { button.click(); break; }
+            var video = document.querySelector('video');
+            if (video && !video.currentSrc && video.paused) {
+                video.muted = true;
+                video.play();
             }
         } catch (e) {}
-    }, 1200);
-    scan();
+    }, 2000);
 })();
 """.trimIndent()
 
