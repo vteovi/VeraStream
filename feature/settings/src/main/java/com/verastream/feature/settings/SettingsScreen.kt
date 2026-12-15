@@ -780,7 +780,7 @@ private fun AboutBlock() {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-            text = "TVBox 接口兼容的流媒体客户端，支持 JAR / JS / PY / 采集站类型视频源与自定义直播源。",
+            text = "TVBox 接口兼容的流媒体客户端，支持 JAR / PY / 采集站类型视频源。",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
