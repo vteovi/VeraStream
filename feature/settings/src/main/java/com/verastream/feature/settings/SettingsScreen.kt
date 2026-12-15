@@ -1,5 +1,6 @@
 package com.verastream.feature.settings
 
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -411,6 +412,10 @@ fun SettingsScreen(
             }
 
             item { HorizontalDivider() }
+            item { SectionTitle("关于") }
+            item { AboutBlock() }
+
+            item { HorizontalDivider() }
             item {
                 Text(
                     text = "VeraStream 不提供任何内容，所有源由使用者自行添加。请确认你所在地的法律法规。",
@@ -701,6 +706,57 @@ private fun PlayerOptionRow(
                 tint = MaterialTheme.colorScheme.primary,
             )
         }
+    }
+}
+
+/** 「关于」区块：应用名、版本号、版本代码与包名，全部从已安装包信息里读，不写死在代码里。 */
+@Suppress("DEPRECATION")
+@Composable
+private fun AboutBlock() {
+    val context = LocalContext.current
+    val packageInfo = remember(context) {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
+    }
+    val appLabel = remember(context) {
+        runCatching {
+            context.packageManager
+                .getApplicationLabel(context.applicationInfo)
+                .toString()
+        }.getOrNull().orEmpty()
+    }
+    val versionName = packageInfo?.versionName.orEmpty().ifBlank { "未知" }
+    val versionCode = when {
+        packageInfo == null -> 0L
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> packageInfo.longVersionCode
+        else -> @Suppress("DEPRECATION") packageInfo.versionCode.toLong()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = appLabel.ifBlank { "VeraStream" },
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+        )
+        Text(
+            text = "版本 $versionName（$versionCode）",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+        )
+        Text(
+            text = "包名 ${context.packageName}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = "TVBox 接口兼容的流媒体客户端，支持 JAR / JS / PY / 采集站类型视频源与自定义直播源。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
