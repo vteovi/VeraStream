@@ -26,4 +26,6 @@ dependencies {
     api(libs.gson)
     implementation(libs.jsoup)
     implementation(libs.androidx.annotation)
+    // JS 源的本地代理服务（getProxy / proxy 回调 / file:// 脚本加载）
+    api(libs.nanohttpd)
 }

@@ -36,9 +36,9 @@ public class Global {
     @Keep
     @Function
     public String getProxy(boolean local) {
-        // 应用没有内置的 HTTP 代理服务；依赖代理的少数源会请求失败，
-        // 但列表、详情、直链播放等主要功能不受影响
-        return "http://127.0.0.1:9978/";
+        // 与 TVBox 一致：指向内置的本地 HTTP 服务（LocalProxyServer），
+        // 路径必须是 proxy?do=js —— js2Proxy 会往后面接 &from=catvod
+        return LocalProxyServer.address(local) + "proxy?do=js";
     }
 
     @Keep
@@ -76,6 +76,55 @@ public class Global {
     @Function
     public JSArray pdfla(String html, String p1, String list_text, String list_url, String add_url) {
         return new JSUtils<String>().toArray(runtime, HtmlParser.parseDomForList(html, p1, list_text, list_url, add_url));
+    }
+
+    /** fongmi / catvod 新版把 pdfla 改名成 pdfl，老源还在用 pdfla，两个都要留。 */
+    @Keep
+    @Function
+    public JSArray pdfl(String html, String rule, String texts, String urls, String urlKey) {
+        return pdfla(html, rule, texts, urls, urlKey);
+    }
+
+    /** 脚本算签到 / 接口签名用的 md5。 */
+    @Keep
+    @Function
+    public String md5X(String text) {
+        try {
+            return MD5.encode(text);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** 把脚本里的字节数组按 GB2312 解码，GBK 站点必需。 */
+    @Keep
+    @Function
+    public String gbkDecode(Object buffer) {
+        try {
+            int len;
+            java.util.List<Object> values = new java.util.ArrayList<>();
+            if (buffer instanceof JSArray) {
+                JSArray array = (JSArray) buffer;
+                len = array.length();
+                for (int i = 0; i < len; i++) values.add(array.get(i));
+            } else if (buffer instanceof Object[]) {
+                Object[] array = (Object[]) buffer;
+                len = array.length;
+                for (Object value : array) values.add(value);
+            } else {
+                return "";
+            }
+            byte[] bytes = new byte[len];
+            for (int i = 0; i < len; i++) {
+                Object value = values.get(i);
+                bytes[i] = (byte) (value instanceof Number
+                        ? ((Number) value).intValue()
+                        : Integer.parseInt(String.valueOf(value)));
+            }
+            return new String(bytes, "GB2312");
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     @Keep
@@ -270,9 +319,19 @@ public class Global {
         }
     }
 
-    private JSObject req(String url, JSObject options) {
+    /**
+     * 全局 {@code req(url, options)}。
+     *
+     * <p>必须是 public + {@code @Function}：fongmi 系的大量 js 源直接调 {@code req}
+     * 而不经过 net.js 的 http 包装，私有化之后全局作用域里没有这个函数，
+     * 源一调用就抛 {@code ReferenceError: req is not defined}。
+     */
+    @Keep
+    @Function
+    public JSObject req(String url, JSObject options) {
         try {
-            Req req = Req.objectFrom(options.toJsonObject().toString());
+            String json = options == null ? "{}" : options.toJsonObject().toString();
+            Req req = Req.objectFrom(json);
             Response res = Connect.to(url, req).execute();
             return Connect.success(runtime, req, res);
         } catch (Exception e) {
@@ -283,6 +342,7 @@ public class Global {
     @Keep
     @Function
     public JSObject _http(String url, JSObject options) {
+        if (options == null) return req(url, null);
         JSFunction complete = options.getJSFunction("complete");
         if (complete == null) return req(url, options);
         Req req = Req.objectFrom(options.toJsonObject().toString());

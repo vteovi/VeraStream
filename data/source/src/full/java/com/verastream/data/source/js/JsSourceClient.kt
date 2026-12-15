@@ -141,8 +141,11 @@ class JsSourceClient @Inject constructor(
 
     private suspend fun spiderFor(source: Source): AppResult<JsSpider> {
         val api = source.apiUrl.trim()
-        if (!api.startsWith("http://") && !api.startsWith("https://")) {
-            return AppResult.Failure(DataError.Parse("JS 源地址需要以 http 开头"))
+        // 除了远程脚本，TVBox 还允许 file:// / clan:// 形式的本地脚本（FileUtils 会走本地服务读盘）
+        val supported = api.startsWith("http://") || api.startsWith("https://") ||
+            api.startsWith("file://") || api.startsWith("clan://") || api.startsWith("assets://")
+        if (!supported) {
+            return AppResult.Failure(DataError.Parse("JS 源地址格式不支持：$api"))
         }
         val ext = source.ext.orEmpty()
         val cacheKey = MD5.encode(api) + "|" + ext

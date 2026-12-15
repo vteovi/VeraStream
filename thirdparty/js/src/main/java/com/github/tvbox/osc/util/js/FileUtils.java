@@ -31,11 +31,25 @@ public final class FileUtils {
 
     private static Context app;
 
+    /** 大体积内置库（cheerio / crypto-js）的字节码缓存，省掉每次加载的重复编译。 */
+    private static final java.util.Map<String, byte[]> BYTECODE = new java.util.concurrent.ConcurrentHashMap<>();
+
     private FileUtils() {
+    }
+
+    static void setCacheByte(String key, byte[] bytes) {
+        if (key == null || bytes == null || bytes.length == 0) return;
+        BYTECODE.put(key, bytes);
+    }
+
+    static byte[] getCacheByte(String key) {
+        return key == null ? null : BYTECODE.get(key);
     }
 
     public static void init(Context context) {
         if (context != null) app = context.getApplicationContext();
+        // JS 源依赖本地 HTTP 服务（代理、file:// 脚本），初始化运行时顺手把它拉起来
+        if (app != null) LocalProxyServer.ensureStarted(app);
     }
 
     static Context app() {
@@ -65,8 +79,22 @@ public final class FileUtils {
             if (matcher.find()) return get(name);
             if (name.startsWith("assets://")) return asset(name.substring(9));
             if (isAsset(name, "js/lib")) return asset("js/lib/" + name);
-            // file:// / clan:// 依赖宿主提供本地文件服务，本应用没有内置服务，
-            // 返回空串让源走失败分支，而不是把地址本身当代码执行
+            // 本地脚本：统一交给内置的本地服务读盘（与 TVBox 的 /file/ 一致），
+            // 这样 file:// 与 clan:// 两种写法都能走到同一处
+            String base = LocalProxyServer.address(true);
+            if (name.startsWith("file://")) {
+                return get(base + "file/" + name.replace("file:///", "").replace("file://", ""));
+            }
+            if (name.startsWith("clan://localhost/")) {
+                return get(base + "file/" + name.replace("clan://localhost/", ""));
+            }
+            if (name.startsWith("clan://")) {
+                String rest = name.substring("clan://".length());
+                int slash = rest.indexOf('/');
+                if (slash > 0) {
+                    return get("http://" + rest.substring(0, slash) + "/file/" + rest.substring(slash + 1));
+                }
+            }
         } catch (Exception e) {
             LOG.e(e);
         }
