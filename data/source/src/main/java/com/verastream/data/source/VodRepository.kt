@@ -464,12 +464,34 @@ class VodRepository @Inject constructor(
         vod: MacCmsVod? = null,
     ): MacCmsVod? {
         if (source.type == SourceType.CMS) return null
+        // 斗鱼类直播源：能认出房间号就直接给标准房间页，绕开订阅里那些多余的 id 包装
+        douyuRoomPage(source, vodId)?.let { page ->
+            val base = vod ?: MacCmsVod(vodId = vodId, name = vodId)
+            return base.copy(playFrom = "播放", playUrl = "播放\$page", playNote = null)
+        }
         val id = vodId.trim()
         // id 里带分隔符会把 play_url 的语法弄坏，宁可放弃兜底
         if (id.isEmpty() || id.any { it == '$' || it == '#' }) return null
         val base = vod ?: MacCmsVod(vodId = id, name = id)
         // `\$` 是字面量：play_url 必须是「线路名$地址」，写成模板会被当成变量插值
         return base.copy(playFrom = "播放", playUrl = "播放\$id", playNote = null)
+    }
+
+    /**
+     * 斗鱼房间页地址。
+     *
+     * 房间页必须是「域名 + 房间号」：id 多带一个字符（`?rid=`、分组前缀、双层域名）拼出来的
+     * 就是不存在的房间，页面白底、只剩页脚、标题为空，嗅探自然一个流请求都看不到。
+     */
+    private fun douyuRoomPage(source: Source, vodId: String): String? {
+        val douyuLike = source.name.contains("斗鱼") ||
+            source.apiUrl.contains("douyu", ignoreCase = true) ||
+            source.ext.orEmpty().contains("douyu", ignoreCase = true)
+        if (!douyuLike) return null
+        val rid = Regex("douyu\\.com/(\\d{3,})").find(vodId)?.groupValues?.get(1)
+            ?: Regex("^(\\d{3,})$").find(vodId.trim())?.groupValues?.get(1)
+            ?: return null
+        return "https://www.douyu.com/$rid"
     }
 
     /** 从 vod_id 这种「分组$$$地址」里挑出真正的直播地址。 */

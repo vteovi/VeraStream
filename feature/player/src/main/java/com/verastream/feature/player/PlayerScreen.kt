@@ -734,6 +734,9 @@ private fun SniffLayer(
     val referer = remember(pageUrl, headers) {
         headers["Referer"] ?: headers["referer"] ?: originOf(pageUrl)
     }
+    // 房间号能认出来就用标准房间页：订阅里的 id 多带一个字符，拼出来的就是个不存在的房间，
+    // 服务端返回的正是「白底、只剩页脚、标题为空」的那张页面
+    val targetUrl = remember(pageUrl) { normalizePageUrl(pageUrl) }
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         AndroidView(
@@ -800,7 +803,7 @@ private fun SniffLayer(
                         }
                     }
                     loadUrl(
-                        pageUrl,
+                        targetUrl,
                         if (referer.isNullOrBlank()) emptyMap() else mapOf("Referer" to referer),
                     )
                 }.also { webView = it }
@@ -835,6 +838,13 @@ private fun SniffLayer(
                         Text("收起", color = Color.White)
                     }
                 }
+                // 把真正加载的地址亮出来：白屏到底是地址不对、还是站点不给渲染，一眼能分清
+                Text(
+                    text = "页面 " + targetUrl.take(64),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFBDBDBD),
+                    modifier = Modifier.padding(start = 8.dp, bottom = 2.dp),
+                )
             }
         } else {
             // 收起网页后仍然遮罩着等，但随时能再展开
@@ -940,6 +950,22 @@ private fun WebView.injectSniffScript() {
 private fun String.looksLikeMediaRequest(): Boolean {
     val path = substringBefore('#').substringBefore('?').lowercase()
     return SNIFF_MEDIA_SUFFIXES.any { path.endsWith(it) }
+}
+
+/**
+ * 斗鱼房间页的地址必须是「域名 + 房间号」。
+ *
+ * 订阅里的 id 只要多带一个字符（`?rid=`、`$`、分组前缀、双层域名），拼出来就是个不存在的房间，
+ * 服务端返回的页面白底、只剩页脚、`<title>` 为空 —— 看起来像白屏，其实地址就是错的。
+ * 只要能从地址里认出房间号，就重拼成标准房间页。
+ */
+private fun normalizePageUrl(url: String): String {
+    val trimmed = url.trim()
+    if (!trimmed.contains("douyu.com", ignoreCase = true)) return trimmed
+    val rid = Regex("douyu\\.com/(\\d{3,})").find(trimmed)?.groupValues?.get(1)
+        ?: Regex("\\d{5,}").find(trimmed)?.value
+        ?: return trimmed
+    return "https://www.douyu.com/$rid"
 }
 
 /**
