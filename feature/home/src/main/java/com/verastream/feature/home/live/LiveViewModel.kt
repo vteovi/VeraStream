@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.verastream.core.common.AppResult
 import com.verastream.core.model.DataError
 import com.verastream.core.model.LiveGroup
+import com.verastream.core.model.LiveSourceProblem
 import com.verastream.data.source.live.LiveRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -18,9 +19,13 @@ data class LiveUiState(
     val loading: Boolean = true,
     val error: DataError? = null,
     val groups: List<LiveGroup> = emptyList(),
+    /** 没加载出来的直播源及原因，直接显示在频道列表上方。 */
+    val problems: List<LiveSourceProblem> = emptyList(),
     val selectedGroup: Int = 0,
 ) {
     val currentGroup: LiveGroup? get() = groups.getOrNull(selectedGroup)
+
+    val channelCount: Int get() = groups.sumOf { it.channels.size }
 }
 
 @HiltViewModel
@@ -43,8 +48,12 @@ class LiveViewModel @Inject constructor(
                     state.copy(
                         loading = false,
                         error = null,
-                        groups = result.value,
-                        selectedGroup = state.selectedGroup.coerceIn(0, (result.value.size - 1).coerceAtLeast(0)),
+                        groups = result.value.groups,
+                        problems = result.value.problems,
+                        selectedGroup = state.selectedGroup.coerceIn(
+                            0,
+                            (result.value.groups.size - 1).coerceAtLeast(0),
+                        ),
                     )
                 }
 

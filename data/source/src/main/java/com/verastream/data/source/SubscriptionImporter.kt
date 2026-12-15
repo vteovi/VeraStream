@@ -9,6 +9,7 @@ import com.verastream.core.model.SourceType
 import com.verastream.core.model.SubscriptionEntry
 import com.verastream.core.model.SubscriptionParseResult
 import com.verastream.data.source.jar.JarDownloadManager
+import com.verastream.data.source.live.LivePlaylists
 import com.verastream.data.source.live.LiveSourceStore
 import com.verastream.data.source.parse.ParseApiStore
 import javax.inject.Inject
@@ -56,7 +57,9 @@ class SubscriptionImporter @Inject constructor(
                     // 导航页里的配置是从别的地址拉到的，相对路径要按那个地址补全
                     entries += resolveLocations(parsed.value.entries, fetched.configUrl)
                     skipped += parsed.value.skipped
-                    lives += parsed.value.lives
+                    // 直播源的列表地址 / 脚本地址同样可能是 "./live.txt" 这类相对路径，
+                    // 以前不补全会整条丢掉，直播页就只剩「还没有直播源」
+                    lives += parsed.value.lives.map { resolveLive(it, fetched.configUrl) }
                     // 解析接口的地址也可能写成相对路径，按拉到这个配置的地址补全
                     parses += parsed.value.parses.map { it.copy(url = resolveUrl(it.url, fetched.configUrl)) }
                     parsed.value.subscriptionUrls
@@ -126,6 +129,36 @@ class SubscriptionImporter @Inject constructor(
         val looksLikePath = raw.startsWith("./") || raw.startsWith("../") || PATH_PATTERN.matches(path)
         if (!looksLikePath) return ext
         return resolveUrl(raw, configUrl)
+    }
+
+    /**
+     * 直播源的地址分两种：
+     * - 列表源：`url` 指向 txt / m3u / json，相对路径按配置地址补全；
+     * - 爬虫源：`api` 指向 jar 里的类名（`csp_Live`）或 js / py 脚本，只有脚本路径才补全。
+     * `proxy://` 与 `clan://` 原样保留：它们由直播页自己解释，拼成 http 反而会坏。
+     */
+    private fun resolveLive(source: LiveSource, configUrl: String): LiveSource = source.copy(
+        url = resolveLiveUrl(source.url, configUrl),
+        api = source.api?.let { resolveLiveApi(it, configUrl) },
+    )
+
+    private fun resolveLiveUrl(url: String, configUrl: String): String {
+        val raw = url.trim()
+        if (raw.isEmpty()) return raw
+        if (raw.startsWith("proxy://", ignoreCase = true) || LivePlaylists.isLocalFile(raw)) return raw
+        if (raw.startsWith("http://") || raw.startsWith("https://")) return raw
+        return resolveUrl(raw, configUrl)
+    }
+
+    private fun resolveLiveApi(api: String, configUrl: String): String {
+        val raw = api.trim()
+        if (raw.isEmpty()) return raw
+        if (raw.startsWith("http://") || raw.startsWith("https://")) return raw
+        // jar 里的类名（csp_XXX）不是地址，不能拼成 URL
+        if (!raw.contains('/') && !raw.contains('.')) return raw
+        val path = raw.substringBefore('?')
+        val looksLikePath = raw.startsWith("./") || raw.startsWith("../") || PATH_PATTERN.matches(path)
+        return if (looksLikePath) resolveUrl(raw, configUrl) else raw
     }
 
     private fun resolveJar(jar: String?, configUrl: String): String? {

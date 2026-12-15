@@ -8,6 +8,7 @@ import com.verastream.core.model.ParseApi
 import com.verastream.core.model.SourceType
 import com.verastream.core.model.SubscriptionEntry
 import com.verastream.core.model.SubscriptionParseResult
+import com.verastream.data.source.live.LivePlaylists
 import com.verastream.data.source.tvbox.TvBoxCrypto
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -254,10 +255,14 @@ class SubscriptionParser @Inject constructor() {
     /**
      * TVBox 配置里的直播源 `lives`。
      *
-     * 常见两种写法：
-     * - `{name, url, ua}`：url 直接指向 m3u / txt 频道列表；
+     * 常见三种写法：
+     * - `{name, url, ua}`：url 直接指向 m3u / txt / json 频道列表；
      * - `{group, channels:[{name, urls:[...]}]}`：频道已经展开，url 可能是
-     *   `proxy://do=live&type=txt&ext=<base64 地址>`，需要解出真实列表地址。
+     *   `proxy://do=live&type=txt&ext=<base64 地址>`，需要解出真实列表地址；
+     * - `{name, type:3, api:"csp_Live", ext:"..."}`：爬虫型，频道由 jar / js 脚本提供。
+     *
+     * 三类都保留下来：前两类进直播页，第三类至少要能在直播页说出「为什么没加载」，
+     * 不能像以前那样在导入阶段被静默丢掉。
      */
     private fun collectLives(root: JsonObject): List<LiveSource> {
         val array = root["lives"] as? JsonArray ?: return emptyList()
@@ -268,6 +273,9 @@ class SubscriptionParser @Inject constructor() {
             val name = rawName.takeIf { it.isNotBlank() && !it.equals("redirect", true) } ?: "直播"
             val ua = obj.str("ua")
             val playerType = obj.int("playerType") ?: 0
+            val type = obj.int("type") ?: 0
+            val api = obj.str("api") ?: obj.str("jar")
+            val ext = extText(obj["ext"])
             val urls = mutableListOf<String>()
             obj.str("url")?.let(urls::add)
             val channels = obj["channels"] as? JsonArray
@@ -279,23 +287,38 @@ class SubscriptionParser @Inject constructor() {
                     if (!text.isNullOrEmpty()) urls += text
                 }
             }
-            urls.mapNotNull { liveListUrl(it) }.forEach { resolved ->
-                result += LiveSource(name = name, url = resolved, ua = ua, playerType = playerType)
+            if (urls.isEmpty()) {
+                // 没有列表地址：只有爬虫型才有意义（频道由脚本提供）
+                if (type != 0 || !api.isNullOrBlank()) {
+                    result += LiveSource(
+                        name = name,
+                        url = "",
+                        ua = ua,
+                        playerType = playerType,
+                        type = type,
+                        api = api,
+                        ext = ext,
+                    )
+                }
+                return@forEach
+            }
+            urls.forEach { raw ->
+                // proxy:// 能解出真实地址就用解出来的；解不出来（或本地文件）保留原样，
+                // 让直播页把「这条源为什么播不了」讲清楚
+                val url = LivePlaylists.resolve(raw) ?: raw.trim()
+                if (url.isEmpty()) return@forEach
+                result += LiveSource(
+                    name = name,
+                    url = url,
+                    ua = ua,
+                    playerType = playerType,
+                    type = type,
+                    api = api,
+                    ext = ext,
+                )
             }
         }
-        return result.distinctBy { it.url }
-    }
-
-    /** 把 `proxy://do=live&type=txt&ext=<base64>` 还原成真实列表地址。 */
-    private fun liveListUrl(raw: String): String? {
-        val url = raw.trim()
-        if (isHttpUrl(url)) return url
-        if (!url.startsWith("proxy://")) return null
-        val ext = url.substringAfter("ext=", "").substringBefore('&')
-        if (ext.isEmpty()) return null
-        return runCatching {
-            String(android.util.Base64.decode(ext, android.util.Base64.DEFAULT), Charsets.UTF_8)
-        }.getOrNull()?.takeIf(::isHttpUrl)
+        return result.distinctBy { it.url.ifEmpty { it.name + "|" + it.api } }
     }
 
     /**

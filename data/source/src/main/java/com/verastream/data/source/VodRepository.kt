@@ -25,6 +25,8 @@ import com.verastream.core.network.HttpEngine
 import com.verastream.data.source.jar.JarPlayback
 import com.verastream.data.source.jar.JarSourceClient
 import com.verastream.data.source.js.JsSourceClient
+import com.verastream.data.source.live.LivePlaylists
+import com.verastream.data.source.live.LiveRepository
 import com.verastream.data.source.maccms.MacCmsClient
 import com.verastream.data.source.maccms.MacCmsPage
 import com.verastream.data.source.maccms.MacCmsPlayUrlParser
@@ -89,6 +91,7 @@ class VodRepository @Inject constructor(
     private val browseCache: BrowseCache,
     private val detailCache: DetailCache,
     private val parseApiStore: ParseApiStore,
+    private val liveRepository: LiveRepository,
     private val dispatchers: AppDispatchers,
 ) {
 
@@ -357,8 +360,21 @@ class VodRepository @Inject constructor(
             )
         }
         if (result is AppResult.Failure) {
-            sourceRepository.recordOutcome(source, false)
-            return@withContext result
+            // 直播类源（IPTV / 「直播」JS 源）的 vod_id 常常就是频道地址，
+            // 脚本的 detail 经常会直接报错或什么都不回。这种 id 先按直播兜底，
+            // 否则用户看到的就是「打开失败」，明明地址就在手里。
+            val live = liveDetail(null, vodId)
+            if (live == null) {
+                sourceRepository.recordOutcome(source, false)
+                return@withContext result
+            }
+            sourceRepository.recordOutcome(source, true)
+            val detail = VodDetail(
+                summary = preferredPoster(source, live.toSummary(source)),
+                lines = parseLines(live, source),
+            )
+            detailCache.write(detail)
+            return@withContext AppResult.Success(detail)
         }
         // 有的爬虫（IPTV 类 JS 源最典型）详情里回传的 vod_id 会和请求时的 id 不一致：
         // 比如 `分组$$$订阅地址` 只回传 `分组`。这里必须以请求时的 id 为准，
@@ -374,6 +390,14 @@ class VodRepository @Inject constructor(
             if (fallback != null && fallbackLines.isNotEmpty()) {
                 vod = fallback
                 lines = fallbackLines
+            }
+        }
+        // 直播类源：详情里没有线路，但 vod_id（或详情里的播放字段）带着频道 / 列表地址
+        if (lines.isEmpty()) {
+            val live = liveDetail(vod, vodId)
+            if (live != null) {
+                vod = live
+                lines = parseLines(live, source)
             }
         }
         if (vod == null) {
@@ -405,6 +429,43 @@ class VodRepository @Inject constructor(
             playNote = vod.playNote,
             origin = originOf(source.apiUrl),
         )
+
+    /**
+     * 直播类源的详情兜底。
+     *
+     * 「点播源里的直播」（IPTV 类 JS 源、jar 里的直播站点）普遍把频道地址直接当 vod_id：
+     * `分组$$$http://xxx/live.txt` 或干脆就是 `http://xxx/live.m3u8`。这类源的 detail
+     * 要么什么都不回，要么只回影片信息，界面就停在没有线路的状态。
+     * 这里把 id 里能认出来的地址合成一条「直播」线路，至少点进去能播。
+     */
+    private fun liveDetail(vod: MacCmsVod?, vodId: String): MacCmsVod? {
+        val urls = liveUrlsIn(vodId).ifEmpty { liveUrlsIn(vod?.playUrl.orEmpty()) }
+        if (urls.isEmpty()) return null
+        val playUrl = urls.mapIndexed { index, url ->
+            "${if (index == 0) "直播" else "线路${index + 1}"}$$url"
+        }.joinToString("#")
+        val base = vod ?: MacCmsVod(vodId = vodId, name = "直播")
+        return base.copy(playFrom = "直播", playUrl = playUrl, playNote = null)
+    }
+
+    /** 从 vod_id 这种「分组$$$地址」里挑出真正的直播地址。 */
+    private fun liveUrlsIn(text: String): List<String> {
+        if (text.isBlank()) return emptyList()
+        val parts = text.split("$$$", "#", "$", ",").map { it.trim() }
+        return parts.filter(::looksLikeLiveUrl).distinct()
+    }
+
+    /**
+     * 只认「像直播流或频道列表」的地址。
+     * 有些采集站的 vod_id 本身就是个详情页 URL，不能拿来当直播线路，否则详情一失败
+     * 就会凭空多出一条播不了的「直播」线路。
+     */
+    private fun looksLikeLiveUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        val hasScheme = liveSchemes.any(lower::startsWith)
+        if (!hasScheme) return false
+        return LIVE_URL_HINTS.any(lower::contains)
+    }
 
     /**
      * 蜘蛛详情兜底：与 TVBox 的 `fallbackDetail` 同一套策略。
@@ -541,6 +602,32 @@ class VodRepository @Inject constructor(
                 return AppResult.Success(
                     PlayPage(
                         detail.replacingEpisode(lineIndex, episodeIndex, playback.url, playback.headers),
+                    ),
+                )
+            }
+        }
+
+        // 直播类源给的常常是 txt / m3u 频道列表地址，而不是一条媒体流：
+        // 直接丢给播放器只会黑屏。这里先展开成频道，用第一条线路播。
+        if (LivePlaylists.looksLikePlaylist(episode.url)) {
+            val expanded = withTimeoutOrNull(LIVE_EXPAND_TIMEOUT_MS) {
+                liveRepository.expandPlaylist(
+                    url = episode.url,
+                    ua = episode.headers["User-Agent"],
+                    referer = episode.headers["Referer"],
+                )
+            }
+            val channel = (expanded as? AppResult.Success)?.value?.firstOrNull()
+            val stream = channel?.urls?.firstOrNull()
+            if (!stream.isNullOrBlank()) {
+                return AppResult.Success(
+                    PlayPage(
+                        detail.replacingEpisode(
+                            lineIndex,
+                            episodeIndex,
+                            stream,
+                            episode.headers + channel.headers,
+                        ),
                     ),
                 )
             }
@@ -881,6 +968,15 @@ class VodRepository @Inject constructor(
 
         /** 探测 `<播放页>/index.m3u8` 的超时。 */
         const val PAGE_PROBE_TIMEOUT_MS = 8_000L
+
+        /** 展开直播频道列表（txt / m3u）的超时。 */
+        const val LIVE_EXPAND_TIMEOUT_MS = 20_000L
+
+        /** 直播地址认这些协议。 */
+        val liveSchemes = listOf("http://", "https://", "rtmp://", "rtsp://")
+
+        /** 直播地址里常见的特征：媒体后缀或频道列表后缀。 */
+        val LIVE_URL_HINTS = listOf(".m3u8", ".m3u", ".flv", ".txt", ".json", "/live", "live/", "hls", "/tv")
 
         /** 列表海报最多记这么多条，够覆盖最近浏览过的内容即可。 */
         const val MAX_REMEMBERED_POSTERS = 1_500

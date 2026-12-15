@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.verastream.core.model.LiveSourceProblem
 import com.verastream.core.ui.component.StateContainer
 import com.verastream.feature.player.LivePlayerActivity
 
@@ -84,7 +85,18 @@ fun LiveScreen(
             onRetry = { viewModel.load(true) },
             modifier = Modifier.padding(padding),
         ) {
-            Row(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize()) {
+                if (state.problems.isNotEmpty()) {
+                    LiveProblemBanner(
+                        problems = state.problems,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                ) {
                 LazyColumn(
                     modifier = Modifier
                         .width(104.dp)
@@ -140,16 +152,16 @@ fun LiveScreen(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .clickable {
-                                    channel.urls.firstOrNull()?.let { url ->
-                                        context.startActivity(
-                                            LivePlayerActivity.createIntent(
-                                                context = context,
-                                                url = url,
-                                                title = channel.name,
-                                                ua = channel.ua,
-                                            ),
-                                        )
-                                    }
+                                    if (channel.urls.isEmpty()) return@clickable
+                                    context.startActivity(
+                                        LivePlayerActivity.createIntent(
+                                            context = context,
+                                            urls = channel.urls,
+                                            title = channel.name,
+                                            ua = channel.ua,
+                                            referer = channel.headers["Referer"],
+                                        ),
+                                    )
                                 }
                                 .padding(horizontal = 6.dp, vertical = 12.dp),
                         ) {
@@ -164,7 +176,28 @@ fun LiveScreen(
                         }
                     }
                 }
+                }
             }
         }
     }
+}
+
+/**
+ * 顶部提示条：哪几条直播源没加载出来、为什么。
+ * 以前这里失败了只会显示「加载失败」，用户没法判断是地址失效还是本地文件。
+ */
+@Composable
+private fun LiveProblemBanner(
+    problems: List<LiveSourceProblem>,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = "有 ${problems.size} 个直播源没加载出来：" +
+            problems.joinToString("；") { "${it.name}（${it.reason}）" },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error,
+        maxLines = 3,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+    )
 }
