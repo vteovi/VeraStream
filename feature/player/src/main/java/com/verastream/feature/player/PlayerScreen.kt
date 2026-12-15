@@ -83,6 +83,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -114,7 +115,11 @@ import com.verastream.core.ui.component.toDisplayText
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.net.HttpURLConnection
+import java.net.URL
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
@@ -674,6 +679,8 @@ private fun SniffLayer(
     // 只认第一个地址：三路嗅探可能同时命中，后面的全部丢弃
     val reported = remember(pageUrl) { AtomicBoolean(false) }
     var webView by remember(pageUrl) { mutableStateOf<WebView?>(null) }
+    // 校验地址要走网络，不能占主线程
+    val scope = rememberCoroutineScope()
 
     fun report(rawUrl: String?, captured: Map<String, String> = emptyMap()) {
         val media = rawUrl?.trim().orEmpty()
@@ -683,13 +690,28 @@ private fun SniffLayer(
         // 后面几步都是主线程才能做的事：停页面、把地址交给播放器。
         // ExoPlayer 一旦在子线程被调用就会抛 "Player is accessed on the wrong thread"。
         mainHandler.post {
-            webView?.let { view ->
-                runCatching {
-                    view.stopLoading()
-                    view.loadUrl("about:blank")
+            // 斗鱼这类站的流地址是拿 Cookie 换来的通行证：网页里请求能过，
+            // 播放器裸请求直接 403，返回的 403 页面又被当成 m3u8，
+            // 报 "Input does not start with the #EXTM3U header"。所以把网页的 Cookie 一起交出去。
+            val cookie = runCatching { CookieManager.getInstance().getCookie(media) }.getOrNull()
+            val outgoing =
+                if (cookie.isNullOrBlank()) captured else captured + ("Cookie" to cookie)
+            scope.launch(Dispatchers.IO) {
+                // 地址还得真的能用：403 页面、已过期的广告流不能直接丢给播放器
+                if (!isUsableMediaUrl(media, outgoing)) {
+                    reported.set(false)
+                    return@launch
+                }
+                mainHandler.post {
+                    webView?.let { view ->
+                        runCatching {
+                            view.stopLoading()
+                            view.loadUrl("about:blank")
+                        }
+                    }
+                    latestOnSniffed(media, outgoing)
                 }
             }
-            latestOnSniffed(media, captured)
         }
     }
 
@@ -823,6 +845,41 @@ private fun String.looksLikeMediaRequest(): Boolean {
 }
 
 /**
+ * 嗅探到的地址到底能不能播。
+ *
+ * 网页里能拉、播放器一拉就 403（缺 Cookie）的情况很常见，此时返回的是一坨 HTML，
+ * ExoPlayer 按 .m3u8 去解析就会报 `Input does not start with the #EXTM3U header`。
+ * 这里拉前几百字节验文件头：验不过就丢掉，继续等下一个地址。
+ */
+private fun isUsableMediaUrl(url: String, headers: Map<String, String>): Boolean = runCatching {
+    val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+        requestMethod = "GET"
+        connectTimeout = 8_000
+        readTimeout = 8_000
+        instanceFollowRedirects = true
+        headers.forEach { (key, value) ->
+            if (key.isNotBlank() && value.isNotBlank()) setRequestProperty(key, value)
+        }
+    }
+    try {
+        if (connection.responseCode !in 200..299) return false
+        val head = ByteArray(512)
+        val read = connection.inputStream.use { it.read(head) }
+        if (read <= 0) return false
+        val text = String(head, 0, read, Charsets.UTF_8)
+            .trimStart('\uFEFF', ' ', '\r', '\n', '\t')
+        val path = url.substringBefore('#').substringBefore('?').lowercase()
+        when {
+            path.endsWith(".m3u8") -> text.startsWith("#EXTM3U")
+            path.endsWith(".flv") -> text.startsWith("FLV")
+            else -> true
+        }
+    } finally {
+        runCatching { connection.disconnect() }
+    }
+}.getOrDefault(false)
+
+/**
  * 只挑出拉流必需的头（Referer / Origin / User-Agent）。
  * 网页请求里的 Range、Accept-Encoding 之类照搬给播放器会让拖流失败。
  */
@@ -838,8 +895,8 @@ private val SNIFF_PASS_HEADERS = mapOf(
     "user-agent" to "User-Agent",
 )
 
-/** 嗅探层最多等这么久，超时提示用户重试。 */
-private const val SNIFF_TIMEOUT_MS = 25_000L
+/** 嗅探层最多等这么久：广告 + 起播常常要 20 秒以上，给少了会误判成嗅探失败。 */
+private const val SNIFF_TIMEOUT_MS = 45_000L
 
 private const val SNIFF_TIMEOUT_MESSAGE = "未嗅探到播放地址，可能需要在网页里点一下播放"
 
@@ -908,6 +965,27 @@ private val SNIFF_SCRIPT = """
         });
     } catch (e) {}
     setInterval(scan, 1000);
+    // 有的站把播放器藏在「开始播放」按钮后面，不点一下永远不拉流（斗鱼网页版就是）
+    var clickTries = 0;
+    var clickTimer = setInterval(function() {
+        clickTries++;
+        if (clickTries > 25) { clearInterval(clickTimer); return; }
+        try {
+            var playing = document.querySelector('video');
+            if (playing && playing.currentSrc) { clearInterval(clickTimer); return; }
+            if (playing) {
+                playing.muted = true;
+                if (playing.paused) { playing.play(); }
+            }
+            var selectors = ['.dv-player-start', '.player-start', '.play-btn', '.playBtn',
+                             '.xgplayer-play', '.dplayer-play-icon', '.vjs-big-play-button',
+                             '[class*="play-btn"]', '[class*="playBtn"]'];
+            for (var i = 0; i < selectors.length; i++) {
+                var button = document.querySelector(selectors[i]);
+                if (button) { button.click(); break; }
+            }
+        } catch (e) {}
+    }, 1200);
     scan();
 })();
 """.trimIndent()
