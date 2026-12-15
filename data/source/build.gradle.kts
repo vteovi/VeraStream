@@ -46,8 +46,7 @@ dependencies {
     "fullImplementation"(project(":thirdparty:catvod"))
     // Python 源运行时（Chaquopy + CPython），只有完整版打包
     "fullImplementation"(project(":thirdparty:chaquo"))
-    // JS 源运行时（QuickJS + drpy），只有完整版打包，Lite 版只支持采集站
-    "fullImplementation"(project(":thirdparty:js"))
+    // 普通版不打包 JS 源运行时（QuickJS + drpy）：JS 爬虫源在导入阶段即被跳过
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)

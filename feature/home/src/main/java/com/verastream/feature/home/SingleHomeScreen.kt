@@ -37,7 +37,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CropLandscape
 import androidx.compose.material.icons.filled.CropPortrait
@@ -90,7 +89,6 @@ import com.verastream.core.ui.component.WaterfallPosterCard
 import com.verastream.core.ui.component.CategoryTabRow
 import com.verastream.core.ui.component.SourceHealthDot
 import com.verastream.core.ui.component.SourceTypeTag
-import com.verastream.feature.home.live.LiveActivity
 import kotlin.math.abs
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -134,9 +132,6 @@ fun SingleHomeScreen(
                     )
                 },
                 actions = {
-                    IconButton(onClick = { context.startActivity(Intent(context, LiveActivity::class.java)) }) {
-                        Icon(Icons.Filled.LiveTv, contentDescription = "直播")
-                    }
                     IconButton(onClick = onOpenSearch) {
                         Icon(Icons.Filled.Search, contentDescription = "搜索")
                     }

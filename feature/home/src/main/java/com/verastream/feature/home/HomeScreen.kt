@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storage
@@ -51,7 +50,6 @@ import com.verastream.core.ui.component.PosterCard
 import com.verastream.core.ui.component.SourceHealthDot
 import com.verastream.core.ui.component.SourceTypeTag
 import com.verastream.data.source.SourceFeed
-import com.verastream.feature.home.live.LiveActivity
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,9 +86,6 @@ fun HomeScreen(
             TopAppBar(
                 title = { Text("VeraStream") },
                 actions = {
-                    IconButton(onClick = { context.startActivity(Intent(context, LiveActivity::class.java)) }) {
-                        Icon(Icons.Filled.LiveTv, contentDescription = "直播")
-                    }
                     IconButton(onClick = onOpenSearch) {
                         Icon(Icons.Filled.Search, contentDescription = "搜索")
                     }

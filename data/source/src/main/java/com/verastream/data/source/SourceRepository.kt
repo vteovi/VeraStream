@@ -87,10 +87,15 @@ class SourceRepository @Inject constructor(
         apiUrl: String,
         subscriptionName: String? = null,
     ): AppResult<Source> = withContext(dispatchers.io) {
-        // 直接贴 `.py` / `.js` 地址时按脚本源保存，不能按采集接口处理
+        // 直接贴 `.py` / `.js` 地址时按脚本源保存，不能按采集接口处理；
+        // 普通版没有 JS 运行时，`.js` 地址直接拒绝，避免存下一个永远不可用的源
+        if (isJsApi(apiUrl)) {
+            return@withContext AppResult.Failure(
+                DataError.Parse("普通版不支持 JS 爬虫源，请改用采集接口或 JAR / Python 源"),
+            )
+        }
         val type = when {
             apiUrl.contains(".py") -> SourceType.PYTHON
-            isJsApi(apiUrl) -> SourceType.JS
             else -> SourceType.CMS
         }
         val normalized = if (type == SourceType.CMS) normalizeApiUrl(apiUrl) else apiUrl.trim()

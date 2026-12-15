@@ -16,14 +16,6 @@
             android:supportsPictureInPicture="true"
             android:theme="@style/Theme.VeraStream.Player" />
 
-        <activity
-            android:name=".LivePlayerActivity"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
-            android:exported="false"
-            android:launchMode="singleTop"
-            android:screenOrientation="sensorLandscape"
-            android:theme="@style/Theme.VeraStream.Player" />
-
         <service
             android:name=".PlaybackService"
             android:exported="true"

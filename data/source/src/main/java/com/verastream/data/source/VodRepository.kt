@@ -25,8 +25,6 @@ import com.verastream.core.network.HttpEngine
 import com.verastream.data.source.jar.JarPlayback
 import com.verastream.data.source.jar.JarSourceClient
 import com.verastream.data.source.js.JsSourceClient
-import com.verastream.data.source.live.LivePlaylists
-import com.verastream.data.source.live.LiveRepository
 import com.verastream.data.source.maccms.MacCmsClient
 import com.verastream.data.source.maccms.MacCmsPage
 import com.verastream.data.source.maccms.MacCmsPlayUrlParser
@@ -91,7 +89,6 @@ class VodRepository @Inject constructor(
     private val browseCache: BrowseCache,
     private val detailCache: DetailCache,
     private val parseApiStore: ParseApiStore,
-    private val liveRepository: LiveRepository,
     private val dispatchers: AppDispatchers,
 ) {
 
@@ -654,32 +651,6 @@ class VodRepository @Inject constructor(
             }
         }
 
-        // 直播类源给的常常是 txt / m3u 频道列表地址，而不是一条媒体流：
-        // 直接丢给播放器只会黑屏。这里先展开成频道，用第一条线路播。
-        if (LivePlaylists.looksLikePlaylist(episode.url)) {
-            val expanded = withTimeoutOrNull(LIVE_EXPAND_TIMEOUT_MS) {
-                liveRepository.expandPlaylist(
-                    url = episode.url,
-                    ua = episode.headers["User-Agent"],
-                    referer = episode.headers["Referer"],
-                )
-            }
-            val channel = (expanded as? AppResult.Success)?.value?.firstOrNull()
-            val stream = channel?.urls?.firstOrNull()
-            if (!stream.isNullOrBlank()) {
-                return AppResult.Success(
-                    PlayPage(
-                        detail.replacingEpisode(
-                            lineIndex,
-                            episodeIndex,
-                            stream,
-                            episode.headers + channel.headers,
-                        ),
-                    ),
-                )
-            }
-        }
-
         if (PlayPageResolver.isDirectMedia(episode.url)) return AppResult.Success(PlayPage(detail))
 
         val settings = settingsRepository.current()
@@ -1015,9 +986,6 @@ class VodRepository @Inject constructor(
 
         /** 探测 `<播放页>/index.m3u8` 的超时。 */
         const val PAGE_PROBE_TIMEOUT_MS = 8_000L
-
-        /** 展开直播频道列表（txt / m3u）的超时。 */
-        const val LIVE_EXPAND_TIMEOUT_MS = 20_000L
 
         /** 直播地址认这些协议。 */
         val liveSchemes = listOf("http://", "https://", "rtmp://", "rtsp://")

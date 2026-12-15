@@ -1,177 +1,37 @@
 package com.verastream.data.source.js
 
-import android.content.Context
-import com.github.tvbox.osc.util.js.JsRuntime
-import com.github.tvbox.osc.util.js.JsSpider
-import com.github.tvbox.osc.util.js.MD5
-import com.verastream.core.common.AppDispatchers
 import com.verastream.core.common.AppResult
 import com.verastream.core.model.DataError
 import com.verastream.core.model.Source
 import com.verastream.data.source.jar.JarPlayback
-import com.verastream.data.source.jar.SourceCrashMarker
-import com.verastream.data.source.jar.SpiderCrashGuard
-import com.verastream.data.source.jar.TvBoxJson
 import com.verastream.data.source.maccms.MacCmsPage
-import dagger.hilt.android.qualifiers.ApplicationContext
-import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 
 /**
- * TVBox 的 JS 爬虫源（`api` 指向 `.js`，多为 drpy）调用入口。
- *
- * 脚本由 [JsSpider] 在 QuickJS 里执行，返回的 JSON 结构与 jar / Python 爬虫完全相同，
- * 因此这里统一按 [TvBoxJson] 解析成 [MacCmsPage]。
- * QuickJS 是进程内原生库，脚本出错可能导致进程级崩溃，所以调用前后同样留崩溃标记。
+ * 普通版不打包 JS 源运行时（`:thirdparty:js`，QuickJS + drpy），
+ * 只保留 JAR 与 Python 爬虫。这里保留与 Pro 版完全相同的入口，
+ * 任何调用一律返回「不支持」，同时在导入阶段就把 JS 源跳过。
  */
 @Singleton
-class JsSourceClient @Inject constructor(
-    @ApplicationContext private val context: Context,
-    private val dispatchers: AppDispatchers,
-    private val crashMarker: SourceCrashMarker,
-) {
+class JsSourceClient @Inject constructor() {
 
-    /** 当前设备是否打包了可用的 QuickJS 原生库。 */
-    val isSupported: Boolean = JsRuntime.prepare(context)
+    /** 普通版不能加载 `.js` 爬虫源。 */
+    val isSupported: Boolean = false
 
-    private val spiders = ConcurrentHashMap<String, JsSpider>()
-    private val initLock = Mutex()
-
-    /**
-     * 首页内容。与 jar / Python 爬虫一样：优先 `homeContent`，
-     * 列表为空时用 `homeVideoContent` 的推荐位兜底。
-     */
-    suspend fun homeContent(source: Source): AppResult<MacCmsPage> {
-        val primary = pageCall(source) { spider -> spider.homeContent(true) }
-        val page = (primary as? AppResult.Success)?.value
-        if (page != null && page.vods.isNotEmpty()) return primary
-
-        val fallback = pageCall(source) { spider -> spider.homeVideoContent() }
-        val fallbackPage = (fallback as? AppResult.Success)?.value
-        if (fallbackPage != null && fallbackPage.vods.isNotEmpty()) {
-            return AppResult.Success(fallbackPage.copy(classes = page?.classes ?: fallbackPage.classes))
-        }
-        return primary
-    }
+    suspend fun homeContent(source: Source): AppResult<MacCmsPage> = unsupported()
 
     suspend fun categoryContent(source: Source, typeId: String, page: Int): AppResult<MacCmsPage> =
-        pageCall(source) { spider ->
-            spider.categoryContent(typeId, page.toString(), true, HashMap())
-        }
+        unsupported()
 
-    suspend fun detailContent(source: Source, vodId: String): AppResult<MacCmsPage> =
-        pageCall(source) { spider -> spider.detailContent(listOf(vodId)) }
+    suspend fun detailContent(source: Source, vodId: String): AppResult<MacCmsPage> = unsupported()
 
     suspend fun searchContent(source: Source, keyword: String, page: Int): AppResult<MacCmsPage> =
-        pageCall(source) { spider ->
-            // 有些脚本只实现两参版本，页码版本返回空时退回
-            spider.searchContent(keyword, false, page.toString())
-                .takeUnless { it.isBlank() || it == "null" }
-                ?: spider.searchContent(keyword, false)
-        }
+        unsupported()
 
-    /** 让脚本把播放页解析成真实播放地址；需要网页嗅探（parse=1）时返回 null。 */
     suspend fun playback(source: Source, flag: String, id: String): AppResult<JarPlayback?> =
-        when (val result = call(source) { spider -> spider.playerContent(flag, id, emptyList()) }) {
-            is AppResult.Success -> AppResult.Success(TvBoxJson.playback(result.value))
-            is AppResult.Failure -> result
-        }
+        unsupported()
 
-    private suspend fun pageCall(
-        source: Source,
-        block: (JsSpider) -> String?,
-    ): AppResult<MacCmsPage> = when (val result = call(source, block)) {
-        is AppResult.Failure -> AppResult.Failure(result.error)
-        is AppResult.Success -> runCatching { TvBoxJson.parsePage(result.value) }.fold(
-            onSuccess = { page ->
-                if (page.vods.isEmpty() && page.classes.isEmpty()) {
-                    AppResult.Failure(DataError.Empty("「${source.name}」没有返回内容"))
-                } else {
-                    AppResult.Success(page)
-                }
-            },
-            onFailure = {
-                AppResult.Failure(DataError.Parse("JS 源返回的数据无法解析：${it.message.orEmpty()}"))
-            },
-        )
-    }
-
-    private suspend fun call(
-        source: Source,
-        block: (JsSpider) -> String?,
-    ): AppResult<String> = withContext(dispatchers.io) {
-        if (!isSupported) {
-            return@withContext AppResult.Failure(DataError.Parse("当前设备不支持 JS 源"))
-        }
-        // 脚本崩溃是进程级的，Java 层拦不住：执行前先留标记，正常返回再清除，
-        // 下次启动如果标记还在，就把这个源关掉，避免一打开 App 就闪退
-        crashMarker.begin(source)
-        try {
-            val spider = when (val result = spiderFor(source)) {
-                is AppResult.Failure -> return@withContext AppResult.Failure(result.error)
-                is AppResult.Success -> result.value
-            }
-            val json = try {
-                SpiderCrashGuard.enter()
-                block(spider)
-            } catch (e: CancellationException) {
-                evict(spider)
-                throw e
-            } catch (t: Throwable) {
-                // 脚本把实例搞坏了，下次重新加载
-                evict(spider)
-                return@withContext AppResult.Failure(DataError.Unknown(t.message ?: "JS 源执行出错"))
-            } finally {
-                SpiderCrashGuard.exit()
-            }
-            if (json.isNullOrBlank()) {
-                AppResult.Failure(DataError.Empty("「${source.name}」没有返回内容"))
-            } else {
-                AppResult.Success(json)
-            }
-        } finally {
-            crashMarker.end()
-        }
-    }
-
-    private suspend fun spiderFor(source: Source): AppResult<JsSpider> {
-        val api = source.apiUrl.trim()
-        // 除了远程脚本，TVBox 还允许 file:// / clan:// 形式的本地脚本（FileUtils 会走本地服务读盘）
-        val supported = api.startsWith("http://") || api.startsWith("https://") ||
-            api.startsWith("file://") || api.startsWith("clan://") || api.startsWith("assets://")
-        if (!supported) {
-            return AppResult.Failure(DataError.Parse("JS 源地址格式不支持：$api"))
-        }
-        val ext = source.ext.orEmpty()
-        val cacheKey = MD5.encode(api) + "|" + ext
-        spiders[cacheKey]?.let { return AppResult.Success(it) }
-
-        return initLock.withLock {
-            spiders[cacheKey]?.let { return@withLock AppResult.Success(it) }
-            runCatching {
-                SpiderCrashGuard.enter()
-                try {
-                    val spider = JsSpider(context, cacheKey, api)
-                    spider.init(ext)
-                    spiders[cacheKey] = spider
-                    AppResult.Success(spider)
-                } finally {
-                    SpiderCrashGuard.exit()
-                }
-            }.getOrElse {
-                AppResult.Failure(DataError.Unknown("加载 JS 源失败：${it.message.orEmpty()}"))
-            }
-        }
-    }
-
-    /** 某个实例出错后不再复用，避免坏状态一直传染。 */
-    private fun evict(spider: JsSpider) {
-        spiders.entries.removeAll { it.value === spider }
-        runCatching { spider.destroy() }
-    }
+    private fun <T> unsupported(): AppResult<T> =
+        AppResult.Failure(DataError.Parse("普通版不支持 JS 源"))
 }

@@ -228,14 +228,17 @@ function Clear-JavaProcesses {
 
 <#
     把 app/build/outputs/apk/<edition>/<variant>/app-<edition>-<variant>.apk
-    复制到项目根，命名 VeraStream-<版本>-<edition>-<variant>.apk。
+    复制到项目根，命名 VeraStream-<版本>[-<nameTag>]-<edition>-<variant>.apk。
+    <edition> 是 Gradle flavor 名（full / lite），<nameTag> 用于区分同 flavor 的不同产品线
+    （例如普通版也是 full flavor，但产物要标成 normal，避免和 Pro 版同名）。
 #>
 function Copy-BuildApk {
     param(
         [Parameter(Mandatory)][string]$Edition,
         [Parameter(Mandatory)][string]$Variant,
         [Parameter(Mandatory)][string]$Version,
-        [Parameter(Mandatory)][datetime]$BuildStartedAt
+        [Parameter(Mandatory)][datetime]$BuildStartedAt,
+        [string]$NameTag = ''
     )
     $root = Get-RepoRoot
     $apkPath = Join-Path $root "app\build\outputs\apk\$Edition\$Variant\app-$Edition-$Variant.apk"
@@ -246,7 +249,8 @@ function Copy-BuildApk {
     if ((Get-Item $apkPath).LastWriteTime -lt $BuildStartedAt.AddSeconds(-5)) {
         throw "产物比本次构建还旧（$apkPath），像是旧残留。请加 -Clean 再试一次。"
     }
-    $targetApk = Join-Path $root ("VeraStream-{0}-{1}-{2}.apk" -f $Version, $Edition, $Variant)
+    $tagPart = if ([string]::IsNullOrWhiteSpace($NameTag)) { '' } else { "-$NameTag" }
+    $targetApk = Join-Path $root ("VeraStream-{0}{1}-{2}-{3}.apk" -f $Version, $tagPart, $Edition, $Variant)
     Copy-Item $apkPath $targetApk -Force
     $sizeMb = [math]::Round((Get-Item $targetApk).Length / 1MB, 1)
     Write-Host "[apk  ] $targetApk ($sizeMb MB)" -ForegroundColor Green

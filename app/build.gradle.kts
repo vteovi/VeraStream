@@ -19,7 +19,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.verastream.app"
+        applicationId = "com.verastream.app.normal"
         minSdk = 24
         targetSdk = 35
         versionCode = 114
