@@ -86,8 +86,6 @@ import com.verastream.core.ui.component.PosterSizeSpec
 import com.verastream.core.ui.component.WaterfallPosterCard
 import com.verastream.core.ui.component.CategoryTabRow
 import com.verastream.core.ui.component.SourceHealthDot
-import com.verastream.core.ui.component.dotColor
-import com.verastream.core.ui.component.label
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
@@ -595,12 +593,6 @@ private fun SourceSelector(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = source.health.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = source.health.dotColor,
-                        modifier = Modifier.padding(start = 8.dp),
                     )
                     if (source.id == current?.id) {
                         Icon(Icons.Filled.Check, contentDescription = "当前源")
