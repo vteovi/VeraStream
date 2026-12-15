@@ -1,6 +1,8 @@
 package com.verastream.feature.player
 
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -46,6 +48,9 @@ class PlayerController(
 
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
+
+    /** 播放器只能在主线程操作，子线程进来的调用统一投递到这里。 */
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private var player: Player? = null
     private var settings: AppSettings = AppSettings()
@@ -192,6 +197,12 @@ class PlayerController(
 
     /** 网页嗅探到真实媒体地址后开始播放；[sniffedHeaders] 是网页拉流时自带的请求头。 */
     fun startSniffed(mediaUrl: String, sniffedHeaders: Map<String, String> = emptyMap()) {
+        // 嗅探回调来自 WebView 的子线程，Media3 只允许主线程碰播放器，
+        // 否则抛 IllegalStateException: Player is accessed on the wrong thread
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { startSniffed(mediaUrl, sniffedHeaders) }
+            return
+        }
         if (mediaUrl.isBlank()) {
             sniffFailed("未嗅探到播放地址，可能需要在网页里点一下播放")
             return

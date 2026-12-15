@@ -9,6 +9,8 @@ import android.content.ContextWrapper
 import android.view.ContextThemeWrapper
 import android.media.AudioManager
 import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -665,6 +667,8 @@ private fun SniffLayer(
 ) {
     val latestOnSniffed by rememberUpdatedState(onSniffed)
     val latestOnFailed by rememberUpdatedState(onFailed)
+    // shouldInterceptRequest 与 JS 接口都在子线程回调，统一走主线程
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     // 只认第一个地址：三路嗅探可能同时命中，后面的全部丢弃
     val reported = remember(pageUrl) { AtomicBoolean(false) }
     var webView by remember(pageUrl) { mutableStateOf<WebView?>(null) }
@@ -674,17 +678,17 @@ private fun SniffLayer(
         // 只认网络地址：blob: / data: 这些播放器自己拉不到
         if (!media.startsWith("http://") && !media.startsWith("https://")) return
         if (!reported.compareAndSet(false, true)) return
-        // 拿到地址就立刻停掉页面，避免网页继续出声或弹窗
-        webView?.let { view ->
-            // shouldInterceptRequest 在子线程回调，WebView 的方法得回主线程调
-            view.post {
+        // 后面几步都是主线程才能做的事：停页面、把地址交给播放器。
+        // ExoPlayer 一旦在子线程被调用就会抛 "Player is accessed on the wrong thread"。
+        mainHandler.post {
+            webView?.let { view ->
                 runCatching {
                     view.stopLoading()
                     view.loadUrl("about:blank")
                 }
             }
+            latestOnSniffed(media, captured)
         }
-        latestOnSniffed(media, captured)
     }
 
     // 播放页常常校验来源：带上分集给的 Referer，没有就用页面自己的域名
