@@ -233,7 +233,8 @@ class SourceRepository @Inject constructor(
     /**
      * 探测一次分类接口（采集站会再兜底试一次详情列表），成功记延迟，
      * 失败累计失败次数，连续 3 次置为不可用。
-     * 检测结果只改健康状态，不动用户手里的启用开关。
+     * 检测结果同步回启用开关：可用就打开，不稳定 / 不可用就关闭；
+     * 被自动关掉的源下次检测通了自己会打开，不需要人工逐个点回来。
      */
     suspend fun checkHealth(source: Source): Source = withContext(dispatchers.io) {
         val settings = settingsRepository.current()
@@ -277,11 +278,13 @@ class SourceRepository @Inject constructor(
         when (result) {
             is AppResult.Success -> {
                 sourceDao.updateHealth(source.id, SourceHealth.OK.name, latency, now, 0)
+                sourceDao.setEnabled(source.id, true)
                 source.copy(
                     health = SourceHealth.OK,
                     latencyMs = latency,
                     lastCheckedAt = now,
                     failCount = 0,
+                    enabled = true,
                 )
             }
 
@@ -289,10 +292,13 @@ class SourceRepository @Inject constructor(
                 val failCount = source.failCount + 1
                 val health = if (failCount >= DEAD_THRESHOLD) SourceHealth.DEAD else SourceHealth.DEGRADED
                 sourceDao.updateHealth(source.id, health.name, source.latencyMs, now, failCount)
+                // 不稳定也关掉：坏源留在开启状态会让首屏和搜索一直卡在它身上
+                sourceDao.setEnabled(source.id, false)
                 source.copy(
                     health = health,
                     lastCheckedAt = now,
                     failCount = failCount,
+                    enabled = false,
                 )
             }
         }

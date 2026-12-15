@@ -84,7 +84,7 @@ class SourcesViewModel @Inject constructor(
                         val unstable = scoped.count { it.health == SourceHealth.DEGRADED }
                         val dead = scoped.count { it.health == SourceHealth.DEAD }
                         checkTargets = emptySet()
-                        "检测完成：可用 $ok · 不稳定 $unstable · 不可用 $dead"
+                        "检测完成：可用 $ok（已开启）· 不稳定 $unstable（已关闭）· 不可用 $dead（已关闭）"
                     } else {
                         state.message
                     }
@@ -233,7 +233,8 @@ class SourcesViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(busy = true) }
             val updated = sourceRepository.checkHealth(source)
-            _uiState.update { it.copy(busy = false, message = "「${updated.name}」状态：${updated.health.name}") }
+            val switchText = if (updated.enabled) "已开启" else "已关闭"
+            _uiState.update { it.copy(busy = false, message = "「${updated.name}」${updated.health.name}，$switchText") }
         }
     }
 
