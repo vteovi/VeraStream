@@ -681,6 +681,10 @@ private fun SniffLayer(
     var webView by remember(pageUrl) { mutableStateOf<WebView?>(null) }
     // 校验地址要走网络，不能占主线程
     val scope = rememberCoroutineScope()
+    // 很多源（斗鱼这类）必须真人点一下播放按钮才起播：播放器认的是「可信手势」，
+    // 脚本里的 click() 不算。所以嗅探页默认露出来让人能点，抓不到地址也不急着报失败。
+    var showPage by remember(pageUrl) { mutableStateOf(true) }
+    var hintText by remember(pageUrl) { mutableStateOf("正在解析播放地址…") }
 
     fun report(rawUrl: String?, captured: Map<String, String> = emptyMap()) {
         val media = rawUrl?.trim().orEmpty()
@@ -773,40 +777,82 @@ private fun SniffLayer(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // 遮罩：网页只是拿来嗅探的，不给用户看画面
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0xF2000000))
-                .pointerInput(Unit) { detectTapGestures { } },
-            contentAlignment = Alignment.Center,
-        ) {
+        if (showPage) {
+            // 网页露出来给用户点：顶部只留一条提示，其余区域交给 WebView 处理触摸
             Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                Text(
-                    text = "正在解析播放地址…",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White,
-                )
-                OutlinedButton(onClick = onCancel) { Text("取消") }
-            }
-            IconButton(
-                onClick = onCancel,
                 modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(8.dp),
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .background(Color(0xCC000000))
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = Color.White)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onCancel) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "返回",
+                            tint = Color.White,
+                        )
+                    }
+                    Text(
+                        text = hintText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { showPage = false }) {
+                        Text("收起", color = Color.White)
+                    }
+                }
+            }
+        } else {
+            // 收起网页后仍然遮罩着等，但随时能再展开
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xF2000000))
+                    .pointerInput(Unit) { detectTapGestures { } },
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        text = hintText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedButton(onClick = { showPage = true }) { Text("显示网页") }
+                        OutlinedButton(onClick = onCancel) { Text("取消") }
+                    }
+                }
+                IconButton(
+                    onClick = onCancel,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp),
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "返回",
+                        tint = Color.White,
+                    )
+                }
             }
         }
     }
 
-    // 有的站点要先在网页里点一下播放才有地址，干等不下去，超时让用户重试
+    // 先等页面自己起播；等不到就把话说明白，让用户在网页里点一下
     LaunchedEffect(pageUrl) {
         delay(SNIFF_TIMEOUT_MS)
+        if (!reported.get()) {
+            hintText = "还没抓到播放地址：点一下网页里的播放按钮"
+            showPage = true
+        }
+        delay(SNIFF_GIVEUP_MS)
         if (!reported.get()) latestOnFailed(SNIFF_TIMEOUT_MESSAGE)
     }
 
@@ -895,10 +941,13 @@ private val SNIFF_PASS_HEADERS = mapOf(
     "user-agent" to "User-Agent",
 )
 
-/** 嗅探层最多等这么久：广告 + 起播常常要 20 秒以上，给少了会误判成嗅探失败。 */
-private const val SNIFF_TIMEOUT_MS = 45_000L
+/** 先给页面这么多时间自动起播；还没动静就把网页露出来让用户点。 */
+private const val SNIFF_TIMEOUT_MS = 15_000L
 
-private const val SNIFF_TIMEOUT_MESSAGE = "未嗅探到播放地址，可能需要在网页里点一下播放"
+/** 之后还能再等这么久，留给用户手动点播放按钮。 */
+private const val SNIFF_GIVEUP_MS = 105_000L
+
+private const val SNIFF_TIMEOUT_MESSAGE = "没有抓到播放地址，可以重试或换一个源"
 
 /**
  * 嗅探用的 UA 必须是桌面 Chrome，与 TVBox 的 `Utils.UaWinChrome` 保持一致。
