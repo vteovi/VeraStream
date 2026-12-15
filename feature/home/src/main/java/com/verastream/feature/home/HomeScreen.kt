@@ -45,7 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.verastream.core.ui.component.EmptyState
 import com.verastream.core.ui.component.ErrorState
 import com.verastream.core.ui.component.PosterCard
-import com.verastream.core.ui.component.SourceHealthBadge
+import com.verastream.core.ui.component.SourceHealthDot
 import com.verastream.data.source.SourceFeed
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -175,8 +175,8 @@ private fun SourceSection(
                 .padding(start = 16.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 源状态指示灯放在源名前面，一眼看出这一段内容来自能用 / 不稳定的源
-            SourceHealthBadge(feed.source.health)
+            // 源状态指示灯放在源名前面，只留颜色不写文字，避免标题行太挤
+            SourceHealthDot(feed.source.health)
             Spacer(Modifier.width(8.dp))
             Text(
                 text = feed.source.name,
