@@ -11,8 +11,10 @@ import android.media.AudioManager
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -687,6 +689,7 @@ private fun SniffLayer(
     var hintText by remember(pageUrl) { mutableStateOf("正在解析播放地址…") }
     // 页面自检结果，白屏时用来说明「页面到底加载成什么样」
     var pageState by remember(pageUrl) { mutableStateOf("") }
+    var jsError by remember(pageUrl) { mutableStateOf("") }
 
     fun report(rawUrl: String?, captured: Map<String, String> = emptyMap()) {
         val media = rawUrl?.trim().orEmpty()
@@ -773,6 +776,16 @@ private fun SniffLayer(
                         SniffBridge(::report) { pageState = it.orEmpty() },
                         SNIFF_BRIDGE_NAME,
                     )
+                    // 页面自己的 JS 报错也收着：白屏时能分清是脚本崩了还是站点拒绝 WebView
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                            val text = message.message().orEmpty()
+                            if (text.contains("error", ignoreCase = true) && jsError.isBlank()) {
+                                jsError = "JS: " + text.take(48)
+                            }
+                            return true
+                        }
+                    }
                     loadUrl(
                         pageUrl,
                         if (referer.isNullOrBlank()) emptyMap() else mapOf("Referer" to referer),
@@ -862,7 +875,14 @@ private fun SniffLayer(
             showPage = true
         }
         delay(SNIFF_GIVEUP_MS)
-        if (!reported.get()) latestOnFailed(SNIFF_TIMEOUT_MESSAGE)
+        if (!reported.get()) {
+            // 把页面自检一起带出去：白屏到底是脚本没跑、还是播放器没起，一眼就能看出来
+            val tail = listOf(pageState, jsError).filter { it.isNotBlank() }
+            latestOnFailed(
+                if (tail.isEmpty()) SNIFF_TIMEOUT_MESSAGE
+                else SNIFF_TIMEOUT_MESSAGE + "（" + tail.joinToString("；") + "）",
+            )
+        }
     }
 
     // 退出嗅探或 Activity 销毁时释放 WebView
@@ -980,72 +1000,35 @@ private const val SNIFF_BRIDGE_NAME = "__vsSniff"
 private val SNIFF_MEDIA_SUFFIXES = listOf(".m3u8", ".flv", ".mp4", ".m4v", ".mpd", ".m4a")
 
 /**
- * 页面脚本里把 m3u8/flv 地址拼出来再塞给 `<video>`，静态抓源码抓不到，
- * 只能等它自己设置 src / play 时把地址截下来。
+ * 注入脚本只做两件极轻的事：试播一次、把自检结果报回来。
+ *
+ * 拉流请求（m3u8 / flv / ts）全都会经过原生的 `shouldInterceptRequest`，
+ * 不需要靠扫 `<video>.src` 来抓，所以这里既不 hook `HTMLMediaElement`，也不观察 DOM。
+ * 之前那套 prototype hook + MutationObserver + 定时全量扫描，在斗鱼这种上万节点的页面上
+ * 会把渲染线程占死，播放器初始化不出来，页面直接白屏。
  */
 private val SNIFF_SCRIPT = """
 (function() {
-    if (window.__vsInstalled) { return; }
-    window.__vsInstalled = true;
-    var sent = {};
-    var SUFFIX = ['.m3u8', '.flv', '.mp4', '.m4v', '.mpd', '.m4a'];
-    function normalize(u) {
-        if (!u || typeof u !== 'string') { return ''; }
-        if (u.indexOf('http://') !== 0 && u.indexOf('https://') !== 0) { return ''; }
-        var lower = u.toLowerCase();
-        for (var i = 0; i < SUFFIX.length; i++) {
-            if (lower.indexOf(SUFFIX[i]) >= 0) { return u; }
-        }
-        return '';
-    }
-    function report(u) {
-        var url = normalize(u);
-        if (!url || sent[url]) { return; }
-        sent[url] = 1;
-        try { window.__vsSniff(url); } catch (e) {}
-    }
-    function scan() {
-        try {
-            var nodes = document.querySelectorAll('video');
-            for (var i = 0; i < nodes.length && i < 8; i++) {
-                report(nodes[i].currentSrc);
-                report(nodes[i].src);
-            }
-        } catch (e) {}
-    }
-    var nativePlay = HTMLMediaElement.prototype.play;
-    HTMLMediaElement.prototype.play = function() {
-        // 静音后再播：不静音的自动播放会被浏览器策略拦下，拦下就不会去拉流
-        try { this.muted = true; } catch (e) {}
-        report(this.currentSrc);
-        report(this.src);
-        return nativePlay.apply(this, arguments);
-    };
-    // 轻量兜底：只在开头几个时间点扫一遍并静音试播，不做全文档观察、也不乱点页面元素。
-    // 之前那套 MutationObserver(attributes) + 每秒全量扫描 + 频繁跨进程回调，
-    // 会把渲染线程占死，斗鱼这类重页面直接白屏，播放器根本初始化不出来。
-    var tries = 0;
-    var timer = setInterval(function() {
-        tries++;
-        if (tries > 4) { clearInterval(timer); return; }
-        scan();
-        try {
-            var video = document.querySelector('video');
-            if (video && !video.currentSrc && video.paused) {
-                video.muted = true;
-                video.play();
-            }
-        } catch (e) {}
-    }, 2000);
-    // 自检：6 秒时报一次页面状态，白屏时能说清是脚本没跑、还是播放器没起
-    setTimeout(function() {
+    if (window.__vsReady) { return; }
+    window.__vsReady = true;
+    function tryPlay() {
         try {
             var videos = document.querySelectorAll('video');
-            var text = '页面节点 ' + document.querySelectorAll('*').length
-                + ' 视频 ' + videos.length
+            for (var i = 0; i < videos.length && i < 3; i++) {
+                videos[i].muted = true;
+                if (videos[i].paused) { videos[i].play(); }
+            }
+        } catch (e) {}
+    }
+    setTimeout(tryPlay, 2500);
+    setTimeout(function() {
+        try {
+            window.__vsSniffState(
+                '节点 ' + document.querySelectorAll('*').length
+                + ' 视频 ' + document.querySelectorAll('video').length
                 + ' 正文 ' + (document.body ? document.body.innerText.length : -1)
-                + ' 标题 ' + (document.title || '').slice(0, 20);
-            window.__vsSniffState(text);
+                + ' 标题 ' + (document.title || '').slice(0, 12)
+            );
         } catch (e) {}
     }, 6000);
 })();
