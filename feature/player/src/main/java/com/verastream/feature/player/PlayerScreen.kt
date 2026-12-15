@@ -1145,8 +1145,38 @@ private val SNIFF_SCRIPT = """
             }
         } catch (e) {}
     }
+    // 第二重保险：原生 shouldInterceptRequest 抓不到时，播放器往往已经把地址挂在 video 上了。
+    // 只读、不点、不改页面，扫到的地址一律交给原生层校验，验不过不会播。
+    function collect() {
+        var out = [];
+        function push(u) {
+            if (u && typeof u === 'string' && u.indexOf('blob:') !== 0
+                && u.indexOf('data:') !== 0 && out.indexOf(u) < 0) out.push(u);
+        }
+        function scan(doc, depth) {
+            if (!doc || depth > 2) return;
+            try {
+                var vs = doc.querySelectorAll('video');
+                for (var i = 0; i < vs.length; i++) { push(vs[i].currentSrc); push(vs[i].src); }
+            } catch (e) {}
+            try {
+                var fs = doc.querySelectorAll('iframe');
+                for (var i = 0; i < fs.length && i < 2; i++) {
+                    try { var d = fs[i].contentDocument; if (d) scan(d, depth + 1); } catch (e) {}
+                }
+            } catch (e) {}
+        }
+        scan(document, 0);
+        for (var k = 0; k < out.length && k < 6; k++) {
+            try { window.__vsSniff.post(out[k]); } catch (e) {}
+        }
+        return out.length;
+    }
     setTimeout(tryPlay, 2500);
     setTimeout(tryPlay, 5000);
+    setTimeout(collect, 3000);
+    setTimeout(collect, 6500);
+    setTimeout(collect, 11000);
     setTimeout(function() {
         try {
             window.__vsSniffState(
