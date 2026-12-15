@@ -9,12 +9,15 @@ import android.content.ContextWrapper
 import android.view.ContextThemeWrapper
 import android.media.AudioManager
 import android.graphics.Bitmap
+import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.SslErrorHandler
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -667,6 +670,7 @@ fun PlayerScreen(
  * 从网络请求、媒体元素、注入的 JS 三处抓真实媒体地址，拿到地址就停止加载交给播放器。
  */
 @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
+@Suppress("DEPRECATION")
 @Composable
 private fun SniffLayer(
     pageUrl: String,
@@ -694,6 +698,8 @@ private fun SniffLayer(
     // 这条线上到底有没有媒体请求经过：0 说明页面压根没起播，非 0 说明抓到了但地址不能用
     val mediaHits = remember(pageUrl) { AtomicInteger(0) }
     var lastMedia by remember(pageUrl) { mutableStateOf("") }
+    // 主文档级别的加载错误（证书被掐、404、网络中断），白屏时这一条最需要先看到
+    var pageError by remember(pageUrl) { mutableStateOf("") }
 
     fun report(rawUrl: String?, captured: Map<String, String> = emptyMap()) {
         val media = rawUrl?.trim().orEmpty()
@@ -742,8 +748,17 @@ private fun SniffLayer(
         AndroidView(
             factory = { ctx ->
                 WebView(ctx).apply {
+                    // 这几项是照着 TVBox 的嗅探 WebView 逐条对齐的：
+                    // 同一台设备上 TVBox 能播、我们不能，差别就在这些开关上，少一个就是白屏或拉不到流。
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    settings.databaseEnabled = true
+                    settings.setNeedInitialFocus(false)
+                    settings.allowContentAccess = true
+                    settings.allowFileAccess = true
+                    // 播放器常把播放页放在 file:// / 跨源环境里跑，不放开这两个就取不到流
+                    settings.allowUniversalAccessFromFileURLs = true
+                    settings.allowFileAccessFromFileURLs = true
                     // 不能要求用户手势：网页自己触发播放时才会去拉流
                     settings.mediaPlaybackRequiresUserGesture = false
                     settings.userAgentString = SNIFF_USER_AGENT
@@ -754,16 +769,53 @@ private fun SniffLayer(
                     // 播放器测不到可视尺寸就不初始化
                     settings.useWideViewPort = true
                     settings.loadWithOverviewMode = true
+                    settings.builtInZoomControls = true
                     settings.setSupportZoom(false)
+                    settings.setSupportMultipleWindows(false)
+                    settings.cacheMode = WebSettings.LOAD_DEFAULT
+                    settings.defaultTextEncodingName = "utf-8"
+                    // TVBox 默认就屏蔽网络图片：封面和广告图少拉一大半，播放器初始化快得多
+                    settings.blockNetworkImage = true
+                    settings.loadsImagesAutomatically = true
                     // 播放器常把播放页开在弹窗 / 新窗口里，不给开就永远等不到流
                     settings.javaScriptCanOpenWindowsAutomatically = true
-                    // 有的播放器要等图片等资源加载完才初始化，挡图会拖到嗅探超时
-                    settings.loadsImagesAutomatically = true
-                    settings.blockNetworkImage = false
                     // 视频托管站的播放器多半嵌在 iframe 里，没有第三方 Cookie 就拿不到流
                     CookieManager.getInstance().setAcceptCookie(true)
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                    // 与播放器同底色，页面还没渲染时不会闪一片白
+                    setBackgroundColor(android.graphics.Color.BLACK)
                     webViewClient = object : WebViewClient() {
+                        // 斗鱼 CDN 的证书链在部分设备上校验不过，默认会直接掐掉整页加载，
+                        // 表现就是白屏、只剩页脚。TVBox 是无条件放行，这里照做。
+                        @SuppressLint("WebViewClientOnReceivedSslError")
+                        override fun onReceivedSslError(
+                            view: WebView,
+                            handler: SslErrorHandler,
+                            error: SslError,
+                        ) {
+                            handler.proceed()
+                        }
+
+                        override fun onReceivedError(
+                            view: WebView,
+                            request: WebResourceRequest,
+                            error: WebResourceError,
+                        ) {
+                            super.onReceivedError(view, request, error)
+                            if (!request.isForMainFrame) return
+                            pageError = "主文档错误 " + error.description?.toString().orEmpty().take(24)
+                        }
+
+                        override fun onReceivedHttpError(
+                            view: WebView,
+                            request: WebResourceRequest,
+                            errorResponse: WebResourceResponse,
+                        ) {
+                            super.onReceivedHttpError(view, request, errorResponse)
+                            if (!request.isForMainFrame) return
+                            pageError = "主文档 HTTP " + errorResponse.statusCode
+                        }
+
                         override fun shouldInterceptRequest(
                             view: WebView,
                             request: WebResourceRequest,
@@ -792,20 +844,26 @@ private fun SniffLayer(
                         SniffBridge(::report) { pageState = it.orEmpty() },
                         SNIFF_BRIDGE_NAME,
                     )
-                    // 页面自己的 JS 报错也收着：白屏时能分清是脚本崩了还是站点拒绝 WebView
+                    // 页面自己的 JS 报错也收着：白屏时能分清是脚本崩了还是站点拒绝 WebView。
+                    // 返回 false 和 TVBox 一致，别把日志吞掉影响页面自身的错误处理。
                     webChromeClient = object : WebChromeClient() {
                         override fun onConsoleMessage(message: ConsoleMessage): Boolean {
                             val text = message.message().orEmpty()
                             if (text.contains("error", ignoreCase = true) && jsError.isBlank()) {
                                 jsError = "JS: " + text.take(48)
                             }
-                            return true
+                            return false
                         }
                     }
                     loadUrl(
                         targetUrl,
                         if (referer.isNullOrBlank()) emptyMap() else mapOf("Referer" to referer),
                     )
+                    // 斗鱼这类页挂着长连接，onPageFinished 常常迟到甚至不来，
+                    // 而注入脚本只挂在 onPageFinished 上，于是自检永远是空的。
+                    // 这里按时间补两枪，保证「节点/视频/正文/标题」一定测得出来。
+                    postDelayed({ if (url == targetUrl) injectSniffScript() }, 3_000L)
+                    postDelayed({ if (url == targetUrl) injectSniffScript() }, 9_000L)
                 }.also { webView = it }
             },
             modifier = Modifier.fillMaxSize(),
@@ -901,6 +959,7 @@ private fun SniffLayer(
         if (!reported.get()) {
             // 把页面自检和原生侧的观察一起带出去：能分清是页面没起播，还是抓到了地址但不可用
             val diag = buildList {
+                if (pageError.isNotBlank()) add(pageError)
                 add("媒体请求 " + mediaHits.get() + " 条")
                 if (lastMedia.isNotBlank()) add("最近 " + lastMedia)
                 add("标题 " + webView?.title.orEmpty().take(12).ifBlank { "空" })
@@ -1086,28 +1145,7 @@ private val SNIFF_SCRIPT = """
             }
         } catch (e) {}
     }
-    // 播放器只有收到点击才会去拉流：斗鱼这类站的封面层挡在最上面，
-    // 不点它就一直停在封面，一个媒体请求都不会发出去
-    function poke() {
-        try {
-            var sel = ['.player-wrap', '.player', '#js-player-main', '.Player', 'video'];
-            for (var i = 0; i < sel.length; i++) {
-                var el = document.querySelector(sel[i]);
-                if (el) {
-                    el.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
-                    return;
-                }
-            }
-            var hit = document.elementFromPoint(
-                Math.floor(window.innerWidth / 2), Math.floor(window.innerHeight / 2));
-            if (hit) {
-                hit.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
-            }
-        } catch (e) {}
-    }
-    setTimeout(poke, 1200);
     setTimeout(tryPlay, 2500);
-    setTimeout(poke, 4000);
     setTimeout(tryPlay, 5000);
     setTimeout(function() {
         try {
