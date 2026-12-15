@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class DetailUiState(
     val loading: Boolean = true,
@@ -53,6 +54,12 @@ data class ExternalPlay(
     val playlistM3u: String? = null,
 )
 
+/** 线路只给到网页、后台也嗅不出直链：外部播放器无解，界面看到这条就转内置播放。 */
+internal const val NEED_INNER_PLAYER_MESSAGE = "该线路需要在网页里解析，已切换到内置播放"
+
+/** 解析超时同理：外部播放器等不到地址，转内置播放继续处理。 */
+internal const val EXTERNAL_SLOW_MESSAGE = "这条线路解析太慢，外部播放器等不到地址，已切换到内置播放"
+
 @HiltViewModel
 class DetailViewModel @Inject constructor(
     private val vodRepository: VodRepository,
@@ -60,6 +67,7 @@ class DetailViewModel @Inject constructor(
     private val historyRepository: HistoryRepository,
     private val settingsRepository: SettingsRepository,
     private val sourceDao: SourceDao,
+    private val sniffer: HeadlessWebSniffer,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
@@ -253,28 +261,40 @@ class DetailViewModel @Inject constructor(
             ?: return AppResult.Failure(DataError.Empty("详情尚未加载完成"))
         // 详情页已经加载过详情，直接用内存里的数据解析，避免每次外部播放都重新请求一次详情接口
         val loaded = _uiState.value.detail
-        val resolved = if (loaded != null) {
-            vodRepository.resolvePlayback(loaded, target)
-        } else {
-            vodRepository.resolvePlayback(target)
-        }
+        // 外部播放没有内置播放器那套进度提示和嗅探兜底，解析一卡住用户就以为点坏了，所以单独限时
+        val resolved = withTimeoutOrNull(EXTERNAL_RESOLVE_TIMEOUT_MS) {
+            if (loaded != null) {
+                vodRepository.resolvePlayback(loaded, target)
+            } else {
+                vodRepository.resolvePlayback(target)
+            }
+        } ?: return AppResult.Failure(DataError.Timeout(EXTERNAL_SLOW_MESSAGE))
         return when (val result = resolved) {
             is AppResult.Failure -> result
 
             is AppResult.Success -> {
-                val url = result.value.episode?.url
-                    ?: return AppResult.Failure(DataError.Empty("该分集没有可播放地址"))
+                val play = result.value
+                // 线路只给到网页播放页时（爬虫源的常态），外部播放器拿到的是网页地址：
+                // 既播不了也只会弹个浏览器。先在后台把真实流地址嗅出来，嗅不到就让界面转内置播放。
+                val sniffUrl = play.sniffUrl
+                val url = if (sniffUrl != null) {
+                    sniffer.sniff(sniffUrl, play.sniffHeaders)?.url
+                        ?: return AppResult.Failure(DataError.Parse(NEED_INNER_PLAYER_MESSAGE))
+                } else {
+                    play.episode?.url
+                        ?: return AppResult.Failure(DataError.Empty("该分集没有可播放地址"))
+                }
                 val settings = settingsRepository.current()
                 // 外部播放器一般用标题显示在通知/界面标题栏，这里带上"剧名 + 集名"
-                val vodName = result.value.detail.summary.name
-                val episodeName = result.value.episode?.name.orEmpty()
+                val vodName = play.detail.summary.name
+                val episodeName = play.episode?.name.orEmpty()
                 val title = when {
                     episodeName.isBlank() -> vodName
                     vodName.isBlank() -> episodeName
                     else -> "$vodName $episodeName"
                 }
                 val playlist = if (_uiState.value.externalPlaylist) {
-                    buildPlaylistM3u(result.value.detail, result.value.lineIndex, result.value.episodeIndex)
+                    buildPlaylistM3u(play.detail, play.lineIndex, play.episodeIndex)
                 } else {
                     null
                 }
@@ -320,5 +340,8 @@ class DetailViewModel @Inject constructor(
 
         /** 详情缓存的有效期：这段时间内进同一部影片只读缓存，不再请求接口。 */
         const val DETAIL_CACHE_TTL_MS = 30 * 60 * 1000L
+
+        /** 外部播放的整体解析时限：超过就当作这条线路外部播不了，转内置播放。 */
+        const val EXTERNAL_RESOLVE_TIMEOUT_MS = 40_000L
     }
 }
