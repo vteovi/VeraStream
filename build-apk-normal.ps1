@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     构建 normal 分支的 VeraStream 普通版 APK：编译 + 打包 + 出包一次完成。
