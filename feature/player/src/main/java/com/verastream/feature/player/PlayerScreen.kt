@@ -115,6 +115,7 @@ import com.verastream.core.common.formatPlaybackPosition
 import com.verastream.core.common.originOf
 import com.verastream.core.ui.component.toDisplayText
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -690,6 +691,9 @@ private fun SniffLayer(
     // 页面自检结果，白屏时用来说明「页面到底加载成什么样」
     var pageState by remember(pageUrl) { mutableStateOf("") }
     var jsError by remember(pageUrl) { mutableStateOf("") }
+    // 这条线上到底有没有媒体请求经过：0 说明页面压根没起播，非 0 说明抓到了但地址不能用
+    val mediaHits = remember(pageUrl) { AtomicInteger(0) }
+    var lastMedia by remember(pageUrl) { mutableStateOf("") }
 
     fun report(rawUrl: String?, captured: Map<String, String> = emptyMap()) {
         val media = rawUrl?.trim().orEmpty()
@@ -743,6 +747,11 @@ private fun SniffLayer(
                     // 播放页是 https、拉流地址却常是 http 的（斗鱼 / 各类 flv 直播）：
                     // 默认策略会直接掐掉混合内容请求，表现为「页面加载完了却一个媒体请求都没有」。
                     settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                    // 桌面版的房间页是按 1920 宽排版的，不按视口缩放会把播放器压成一条缝，
+                    // 播放器测不到可视尺寸就不初始化
+                    settings.useWideViewPort = true
+                    settings.loadWithOverviewMode = true
+                    settings.setSupportZoom(false)
                     // 播放器常把播放页开在弹窗 / 新窗口里，不给开就永远等不到流
                     settings.javaScriptCanOpenWindowsAutomatically = true
                     // 有的播放器要等图片等资源加载完才初始化，挡图会拖到嗅探超时
@@ -759,6 +768,8 @@ private fun SniffLayer(
                             val url = request.url.toString()
                             // 网页自己带的 Referer / UA 往往就是拉流必需的，连同地址一起交回去
                             if (url.looksLikeMediaRequest()) {
+                                mediaHits.incrementAndGet()
+                                mainHandler.post { lastMedia = url.shortMediaUrl() }
                                 report(url, request.requestHeaders.mediaHeaders())
                             }
                             return null
@@ -878,12 +889,15 @@ private fun SniffLayer(
         }
         delay(SNIFF_GIVEUP_MS)
         if (!reported.get()) {
-            // 把页面自检一起带出去：白屏到底是脚本没跑、还是播放器没起，一眼就能看出来
-            val tail = listOf(pageState, jsError).filter { it.isNotBlank() }
-            latestOnFailed(
-                if (tail.isEmpty()) SNIFF_TIMEOUT_MESSAGE
-                else SNIFF_TIMEOUT_MESSAGE + "（" + tail.joinToString("；") + "）",
-            )
+            // 把页面自检和原生侧的观察一起带出去：能分清是页面没起播，还是抓到了地址但不可用
+            val diag = buildList {
+                add("媒体请求 " + mediaHits.get() + " 条")
+                if (lastMedia.isNotBlank()) add("最近 " + lastMedia)
+                add("标题 " + webView?.title.orEmpty().take(12).ifBlank { "空" })
+                if (pageState.isNotBlank()) add(pageState)
+                if (jsError.isNotBlank()) add(jsError)
+            }
+            latestOnFailed(SNIFF_TIMEOUT_MESSAGE + "（" + diag.joinToString("；") + "）")
         }
     }
 
@@ -926,6 +940,16 @@ private fun WebView.injectSniffScript() {
 private fun String.looksLikeMediaRequest(): Boolean {
     val path = substringBefore('#').substringBefore('?').lowercase()
     return SNIFF_MEDIA_SUFFIXES.any { path.endsWith(it) }
+}
+
+/**
+ * 诊断用：只留主机名和最后一段路径，够看出是哪个 CDN、哪种流，又不会把整串 token 塞进界面。
+ */
+private fun String.shortMediaUrl(): String {
+    val noQuery = substringBefore('?')
+    val host = noQuery.substringAfter("://").substringBefore('/')
+    val tail = noQuery.substringAfterLast('/').take(18)
+    return host.take(24) + "/" + tail
 }
 
 /**
@@ -1036,7 +1060,29 @@ private val SNIFF_SCRIPT = """
             }
         } catch (e) {}
     }
+    // 播放器只有收到点击才会去拉流：斗鱼这类站的封面层挡在最上面，
+    // 不点它就一直停在封面，一个媒体请求都不会发出去
+    function poke() {
+        try {
+            var sel = ['.player-wrap', '.player', '#js-player-main', '.Player', 'video'];
+            for (var i = 0; i < sel.length; i++) {
+                var el = document.querySelector(sel[i]);
+                if (el) {
+                    el.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+                    return;
+                }
+            }
+            var hit = document.elementFromPoint(
+                Math.floor(window.innerWidth / 2), Math.floor(window.innerHeight / 2));
+            if (hit) {
+                hit.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+            }
+        } catch (e) {}
+    }
+    setTimeout(poke, 1200);
     setTimeout(tryPlay, 2500);
+    setTimeout(poke, 4000);
+    setTimeout(tryPlay, 5000);
     setTimeout(function() {
         try {
             window.__vsSniffState(
