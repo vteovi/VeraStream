@@ -274,17 +274,19 @@ class DetailViewModel @Inject constructor(
 
             is AppResult.Success -> {
                 val play = result.value
-                // 线路只给到网页播放页时（爬虫源的常态），外部播放器拿到的是网页地址：
-                // 既播不了也只会弹个浏览器。先在后台把真实流地址嗅出来，嗅不到就让界面转内置播放。
-                val sniffUrl = play.sniffUrl
-                val url = if (sniffUrl != null) {
-                    sniffer.sniff(sniffUrl, play.sniffHeaders)?.url
-                        ?: return AppResult.Failure(DataError.Parse(NEED_INNER_PLAYER_MESSAGE))
-                } else {
-                    play.episode?.url
-                        ?: return AppResult.Failure(DataError.Empty("该分集没有可播放地址"))
-                }
                 val settings = settingsRepository.current()
+                // 线路只给到网页播放页时（爬虫源的常态），外部播放器拿到网页地址既播不了也只会弹浏览器。
+                // 默认先在后台把真实流地址嗅出来；设置里关掉「外部播放嗅探」就回到老做法，
+                // 把手头的地址（可能正是网页地址）原样交给外部播放器。
+                val sniffUrl = play.sniffUrl
+                val url = when {
+                    sniffUrl != null && settings.externalSniff ->
+                        sniffer.sniff(sniffUrl, play.sniffHeaders)?.url
+                            ?: return AppResult.Failure(DataError.Parse(NEED_INNER_PLAYER_MESSAGE))
+
+                    else -> play.episode?.url ?: sniffUrl
+                    ?: return AppResult.Failure(DataError.Empty("该分集没有可播放地址"))
+                }
                 // 外部播放器一般用标题显示在通知/界面标题栏，这里带上"剧名 + 集名"
                 val vodName = play.detail.summary.name
                 val episodeName = play.episode?.name.orEmpty()
