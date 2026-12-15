@@ -373,7 +373,8 @@ class VodRepository @Inject constructor(
                 summary = preferredPoster(source, live.toSummary(source)),
                 lines = parseLines(live, source),
             )
-            detailCache.write(detail)
+            // 没有线路的详情不进缓存：否则下次进来会先被空页面顶上，修好的源也看不出来
+            if (detail.lines.isNotEmpty()) detailCache.write(detail)
             return@withContext AppResult.Success(detail)
         }
         // 有的爬虫（IPTV 类 JS 源最典型）详情里回传的 vod_id 会和请求时的 id 不一致：
@@ -416,8 +417,8 @@ class VodRepository @Inject constructor(
             // m3u8 线路兼容性最好，稳定排序到最前（详情页与播放页共用此顺序，索引才一致）
             lines = lines.sortedByDescending { it.hasPlayableM3u8 },
         )
-        // 存一份详情，下次进同一部影片先渲染缓存
-        detailCache.write(detail)
+        // 存一份详情，下次进同一部影片先渲染缓存；没有线路的不存，免得把空状态钉在缓存里
+        if (detail.lines.isNotEmpty()) detailCache.write(detail)
         AppResult.Success(detail)
     }
 
@@ -467,7 +468,8 @@ class VodRepository @Inject constructor(
         // id 里带分隔符会把 play_url 的语法弄坏，宁可放弃兜底
         if (id.isEmpty() || id.any { it == '$' || it == '#' }) return null
         val base = vod ?: MacCmsVod(vodId = id, name = id)
-        return base.copy(playFrom = "播放", playUrl = "播放$id", playNote = null)
+        // `\$` 是字面量：play_url 必须是「线路名$地址」，写成模板会被当成变量插值
+        return base.copy(playFrom = "播放", playUrl = "播放\$id", playNote = null)
     }
 
     /** 从 vod_id 这种「分组$$$地址」里挑出真正的直播地址。 */

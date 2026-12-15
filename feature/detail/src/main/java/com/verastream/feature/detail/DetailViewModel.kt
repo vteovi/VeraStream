@@ -117,8 +117,11 @@ class DetailViewModel @Inject constructor(
                         ),
                     )
                 }
-                // 缓存还新鲜就直接用，不再请求接口
-                if (System.currentTimeMillis() - cached.updatedAt <= DETAIL_CACHE_TTL_MS) {
+                // 缓存还新鲜就直接用，不再请求接口；但「一条线路都没有」的缓存不算数：
+                // 那正是上一次源没给出内容的状态，一直用会把修好的源永远钉在空页面上
+                if (System.currentTimeMillis() - cached.updatedAt <= DETAIL_CACHE_TTL_MS &&
+                    cached.detail.lines.isNotEmpty()
+                ) {
                     return@launch
                 }
             } else {
