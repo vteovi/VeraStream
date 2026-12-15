@@ -359,6 +359,33 @@ fun SettingsScreen(
                     )
                 }
             }
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "外部播放先嗅探真实流地址",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        Text(
+                            text = if (settings.externalSniff) {
+                                "爬虫源只给网页时，后台先解析出真实地址再交给外部播放器"
+                            } else {
+                                "旧方式：直接把爬虫返回的地址交给外部播放器，可能是个网页"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = settings.externalSniff,
+                        onCheckedChange = viewModel::setExternalSniff,
+                    )
+                }
+            }
 
             item { HorizontalDivider() }
             item { SectionTitle("搜索") }

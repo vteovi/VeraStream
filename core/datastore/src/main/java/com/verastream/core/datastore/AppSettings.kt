@@ -27,6 +27,13 @@ data class AppSettings(
     val singleHomeSourceId: Long = 0L,
     /** 播放时的屏幕方向策略：默认按画面比例走（竖屏短剧竖着看、横屏片子横着看）。 */
     val playerOrientation: PlayerOrientation = PlayerOrientation.FOLLOW_VIDEO,
+    /**
+     * 外部播放时是否先嗅探真实流地址。
+     *
+     * 开启（默认）：爬虫源只给网页时，后台 WebView 先把 m3u8 / flv 嗅出来再交给外部播放器。
+     * 关闭：保持老做法，把手头的地址（可能就是网页地址）直接丢给外部播放器。
+     */
+    val externalSniff: Boolean = true,
 ) {
     companion object {
         // 与 TVBox 一致的接口 UA：不少采集站按 UA 做客户端白名单，浏览器 UA 会被直接拒绝。

@@ -54,6 +54,8 @@ class SettingsRepository @Inject constructor(
         val singleHomeSourceId = longPreferencesKey("home_single_source_id")
         /** 播放时的屏幕方向策略。 */
         val playerOrientation = stringPreferencesKey("player_orientation")
+        /** 外部播放时是否先后台嗅探出爬虫源的真实流地址。 */
+        val externalSniff = booleanPreferencesKey("external_sniff")
         /** 旧版本的全局海报尺寸，升级后作为默认海报尺寸的初值。 */
         val legacyPosterSize = stringPreferencesKey("poster_size")
     }
@@ -88,6 +90,7 @@ class SettingsRepository @Inject constructor(
                 playerOrientation = prefs[Keys.playerOrientation]
                     ?.let { name -> PlayerOrientation.entries.firstOrNull { it.name == name } }
                     ?: defaults.playerOrientation,
+                externalSniff = prefs[Keys.externalSniff] ?: defaults.externalSniff,
             )
         }
 
@@ -129,6 +132,9 @@ class SettingsRepository @Inject constructor(
 
     /** 播放时的屏幕方向策略。 */
     suspend fun setPlayerOrientation(value: PlayerOrientation) = edit { it[Keys.playerOrientation] = value.name }
+
+    /** 外部播放时是否后台嗅探爬虫源的真实流地址：关闭则直接把手头的地址交给外部播放器。 */
+    suspend fun setExternalSniff(value: Boolean) = edit { it[Keys.externalSniff] = value }
 
     /** 每个源自己的海报尺寸，按源独立记忆；没设置过返回 null，由调用方回落到默认尺寸。 */
     fun posterSize(sourceId: Long): Flow<String?> = context.settingsDataStore.data

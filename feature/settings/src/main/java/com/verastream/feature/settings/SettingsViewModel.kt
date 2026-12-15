@@ -110,6 +110,11 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { settingsRepository.setPlayerOrientation(value) }
     }
 
+    /** 外部播放时是否先嗅探真实流地址。 */
+    fun setExternalSniff(value: Boolean) {
+        viewModelScope.launch { settingsRepository.setExternalSniff(value) }
+    }
+
     fun setMaxSearchSources(value: Int) {
         viewModelScope.launch { settingsRepository.setMaxSearchSources(value) }
     }
