@@ -688,10 +688,10 @@ private fun SniffLayer(
     var webView by remember(pageUrl) { mutableStateOf<WebView?>(null) }
     // 校验地址要走网络，不能占主线程
     val scope = rememberCoroutineScope()
-    // 很多源（斗鱼这类）必须真人点一下播放按钮才起播：播放器认的是「可信手势」，
-    // 脚本里的 click() 不算。所以嗅探页默认露出来让人能点，抓不到地址也不急着报失败。
-    var showPage by remember(pageUrl) { mutableStateOf(true) }
-    var hintText by remember(pageUrl) { mutableStateOf("正在解析播放地址…") }
+    // 嗅探默认在后台静默跑：WebView 照常铺满、加载、起播、拉流，只是被一层不透明遮罩挡住，
+    // 用户看不到网页本身。只有一直抓不到地址、且用户主动点「显示网页」时才把页面露出来手动处理。
+    var showPage by remember(pageUrl) { mutableStateOf(false) }
+    var hintText by remember(pageUrl) { mutableStateOf("正在后台解析播放地址…") }
     // 页面自检结果，白屏时用来说明「页面到底加载成什么样」
     var pageState by remember(pageUrl) { mutableStateOf("") }
     var jsError by remember(pageUrl) { mutableStateOf("") }
@@ -905,11 +905,12 @@ private fun SniffLayer(
                 )
             }
         } else {
-            // 收起网页后仍然遮罩着等，但随时能再展开
+            // 静默模式的遮罩：完全不透明，网页一点都不露出来，只留进度和「取消」，
+            // 需要手动处理时才点「显示网页」把页面展开。
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xF2000000))
+                    .background(Color(0xFF000000))
                     .pointerInput(Unit) { detectTapGestures { } },
                 contentAlignment = Alignment.Center,
             ) {
@@ -944,16 +945,15 @@ private fun SniffLayer(
         }
     }
 
-    // 先等页面自己起播；等不到就把话说明白，让用户在网页里点一下
+    // 先等页面在后台自己起播；等不到就只改提示文案，不自动把网页摊开
     LaunchedEffect(pageUrl) {
         delay(SNIFF_TIMEOUT_MS)
         if (!reported.get()) {
             hintText = if (pageState.isBlank()) {
-                "还没抓到播放地址：点一下网页里的播放按钮"
+                "还没抓到播放地址，可以点「显示网页」手动处理"
             } else {
-                "还没抓到播放地址，点一下播放按钮（$pageState）"
+                "还没抓到播放地址，可以点「显示网页」手动处理（$pageState）"
             }
-            showPage = true
         }
         delay(SNIFF_GIVEUP_MS)
         if (!reported.get()) {
