@@ -685,6 +685,8 @@ private fun SniffLayer(
     // 脚本里的 click() 不算。所以嗅探页默认露出来让人能点，抓不到地址也不急着报失败。
     var showPage by remember(pageUrl) { mutableStateOf(true) }
     var hintText by remember(pageUrl) { mutableStateOf("正在解析播放地址…") }
+    // 页面自检结果，白屏时用来说明「页面到底加载成什么样」
+    var pageState by remember(pageUrl) { mutableStateOf("") }
 
     fun report(rawUrl: String?, captured: Map<String, String> = emptyMap()) {
         val media = rawUrl?.trim().orEmpty()
@@ -767,7 +769,10 @@ private fun SniffLayer(
                             view.injectSniffScript()
                         }
                     }
-                    addJavascriptInterface(SniffBridge(::report), SNIFF_BRIDGE_NAME)
+                    addJavascriptInterface(
+                        SniffBridge(::report) { pageState = it.orEmpty() },
+                        SNIFF_BRIDGE_NAME,
+                    )
                     loadUrl(
                         pageUrl,
                         if (referer.isNullOrBlank()) emptyMap() else mapOf("Referer" to referer),
@@ -849,7 +854,11 @@ private fun SniffLayer(
     LaunchedEffect(pageUrl) {
         delay(SNIFF_TIMEOUT_MS)
         if (!reported.get()) {
-            hintText = "还没抓到播放地址：点一下网页里的播放按钮"
+            hintText = if (pageState.isBlank()) {
+                "还没抓到播放地址：点一下网页里的播放按钮"
+            } else {
+                "还没抓到播放地址，点一下播放按钮（$pageState）"
+            }
             showPage = true
         }
         delay(SNIFF_GIVEUP_MS)
@@ -874,9 +883,16 @@ private fun SniffLayer(
 }
 
 /** 注入网页的 JS 桥：脚本调用 `window.__vsSniff(url)` 把地址交回原生层。 */
-private class SniffBridge(private val onUrl: (String?) -> Unit) {
+private class SniffBridge(
+    private val onUrl: (String?) -> Unit,
+    private val onState: (String?) -> Unit,
+) {
     @JavascriptInterface
     fun post(url: String?) = onUrl(url)
+
+    /** 页面自检结果：白屏时靠它判断是脚本没跑还是播放器没初始化。 */
+    @JavascriptInterface
+    fun state(text: String?) = onState(text)
 }
 
 /** 注入嗅探脚本：hook 媒体元素的 play / src，再配合 MutationObserver 与轮询兜底。 */
@@ -1005,17 +1021,6 @@ private val SNIFF_SCRIPT = """
         report(this.src);
         return nativePlay.apply(this, arguments);
     };
-    var srcDescriptor = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
-    if (srcDescriptor && srcDescriptor.set) {
-        Object.defineProperty(HTMLMediaElement.prototype, 'src', {
-            configurable: true,
-            get: srcDescriptor.get,
-            set: function(value) {
-                report(value);
-                return srcDescriptor.set.call(this, value);
-            }
-        });
-    }
     // 轻量兜底：只在开头几个时间点扫一遍并静音试播，不做全文档观察、也不乱点页面元素。
     // 之前那套 MutationObserver(attributes) + 每秒全量扫描 + 频繁跨进程回调，
     // 会把渲染线程占死，斗鱼这类重页面直接白屏，播放器根本初始化不出来。
@@ -1032,6 +1037,17 @@ private val SNIFF_SCRIPT = """
             }
         } catch (e) {}
     }, 2000);
+    // 自检：6 秒时报一次页面状态，白屏时能说清是脚本没跑、还是播放器没起
+    setTimeout(function() {
+        try {
+            var videos = document.querySelectorAll('video');
+            var text = '页面节点 ' + document.querySelectorAll('*').length
+                + ' 视频 ' + videos.length
+                + ' 正文 ' + (document.body ? document.body.innerText.length : -1)
+                + ' 标题 ' + (document.title || '').slice(0, 20);
+            window.__vsSniffState(text);
+        } catch (e) {}
+    }, 6000);
 })();
 """.trimIndent()
 
