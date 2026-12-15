@@ -22,7 +22,7 @@ android {
         applicationId = "com.verastream.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 114
+        versionCode = 115
         versionName = "0.51.1"
     }
 

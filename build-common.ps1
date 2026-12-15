@@ -113,15 +113,35 @@ function Get-NextVersion {
     $currentVersion = $versionMatch.Groups[1].Value
     $currentCode = [int]$codeMatch.Groups[1].Value
 
-    $subject = Invoke-Git -Arguments @('log', '-1', '--pretty=%s')
-    if (-not $subject) { $subject = '' }
+    # 只看 HEAD 的一条提交，在攒了一串改动后再出包时容易只加补丁号，和实际内容不符。
+    # 这里取"上一次版本基线提交之后"的全部提交，按最高档位升：
+    # 有 BREAKING / type!: -> MAJOR，有 feat -> MINOR，否则 PATCH。
+    $subjects = @()
+    $baseline = Invoke-Git -Arguments @('log', '-1', '--grep=^chore: 版本基线对齐', '--pretty=%H')
+    if ($baseline) {
+        $raw = Invoke-Git -Arguments @('log', "$($baseline.Trim())..HEAD", '--pretty=%s')
+        if ($raw) {
+            $subjects = @($raw -split "`r?`n" | Where-Object { $_ -and $_ -notmatch '^chore: 版本基线对齐' })
+        }
+    }
+    if ($subjects.Count -eq 0) {
+        $raw = Invoke-Git -Arguments @('log', '-20', '--pretty=%s')
+        if ($raw) { $subjects = @($raw -split "`r?`n" | Where-Object { $_ }) }
+    }
+    if ($subjects.Count -eq 0) {
+        $latest = Invoke-Git -Arguments @('log', '-1', '--pretty=%s')
+        if ($latest) { $subjects = @($latest) }
+    }
 
     $bump = 'patch'
-    if ($subject -match 'BREAKING CHANGE' -or $subject -match '^[a-z]+(\([^)]*\))?!:') {
-        $bump = 'major'
-    } elseif ($subject -match '^feat(\(|:)') {
-        $bump = 'minor'
+    foreach ($s in $subjects) {
+        if ($s -match 'BREAKING CHANGE' -or $s -match '^[a-z]+(\([^)]*\))?!:') {
+            $bump = 'major'
+            break
+        }
+        if ($s -match '^feat(\(|:)') { $bump = 'minor' }
     }
+    $subject = "$($subjects.Count) 条提交：$(@($subjects) -join ' ｜ ')"
 
     $parts = $currentVersion.Split('.')
     $major = [int]$parts[0]
@@ -154,7 +174,7 @@ function Set-GradleVersion {
     Write-Host ("[ver  ] {0} -> {1} (versionCode {2}, 升 {3} 档)" -f `
             $VersionInfo.CurrentVersion, $VersionInfo.Version, $VersionInfo.VersionCode, $VersionInfo.Bump) -ForegroundColor Yellow
     if ($VersionInfo.Subject) {
-        Write-Host "[ver  ] 依据最新 commit: $($VersionInfo.Subject)" -ForegroundColor DarkGray
+        Write-Host "[ver  ] 依据 $( $VersionInfo.Subject )" -ForegroundColor DarkGray
     }
 }
 
