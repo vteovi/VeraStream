@@ -45,10 +45,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.verastream.core.model.SourceHealth
 import com.verastream.core.ui.component.EmptyState
 import com.verastream.core.ui.component.ErrorState
 import com.verastream.core.ui.component.PosterCard
+import com.verastream.core.ui.component.SourceHealthBadge
 import com.verastream.data.source.SourceFeed
 import com.verastream.feature.home.live.LiveActivity
 
@@ -183,6 +183,9 @@ private fun SourceSection(
                 .padding(start = 16.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // 源状态指示灯放在源名前面，一眼看出这一段内容来自能用 / 不稳定的源
+            SourceHealthBadge(feed.source.health)
+            Spacer(Modifier.width(8.dp))
             Text(
                 text = feed.source.name,
                 style = MaterialTheme.typography.titleMedium,
@@ -191,13 +194,6 @@ private fun SourceSection(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            if (feed.source.health == SourceHealth.DEGRADED) {
-                Text(
-                    text = "不稳定",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
             TextButton(onClick = { onOpenBrowse(feed.source.id, feed.source.name) }) {
                 Text("全部")
             }
