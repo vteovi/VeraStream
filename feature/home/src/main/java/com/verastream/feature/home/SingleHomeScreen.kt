@@ -9,10 +9,12 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -83,6 +85,9 @@ import com.verastream.core.ui.component.PosterLayout
 import com.verastream.core.ui.component.PosterSizeSpec
 import com.verastream.core.ui.component.WaterfallPosterCard
 import com.verastream.core.ui.component.CategoryTabRow
+import com.verastream.core.ui.component.SourceHealthDot
+import com.verastream.core.ui.component.dotColor
+import com.verastream.core.ui.component.label
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
@@ -538,10 +543,19 @@ private fun SourceSelector(
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
-                .clickable { expanded = true }
+                // 点按展开源菜单，长按直接把当前这个源关掉：坏源不用进菜单就能筛掉
+                .combinedClickable(
+                    onClick = { expanded = true },
+                    onLongClickLabel = "关闭当前源",
+                    onLongClick = { current?.let(onDisable) },
+                )
                 .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (current != null) {
+                SourceHealthDot(current.health)
+                Spacer(Modifier.width(8.dp))
+            }
             Text(
                 text = current?.name ?: "选择源",
                 style = MaterialTheme.typography.titleLarge,
@@ -571,6 +585,9 @@ private fun SourceSelector(
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    // 每个源前面一个状态灯，一眼看出哪些源可以先跳过
+                    SourceHealthDot(source.health, size = 9.dp)
+                    Spacer(Modifier.width(10.dp))
                     Text(
                         text = source.name,
                         style = MaterialTheme.typography.bodyLarge,
@@ -579,6 +596,12 @@ private fun SourceSelector(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    Text(
+                        text = source.health.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = source.health.dotColor,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
                     if (source.id == current?.id) {
                         Icon(Icons.Filled.Check, contentDescription = "当前源")
                     }
@@ -586,7 +609,7 @@ private fun SourceSelector(
             }
             HorizontalDivider()
             Text(
-                text = "长按列表里的源可关闭",
+                text = "点按切换 · 长按源名或这里的任一项可关闭该源",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
