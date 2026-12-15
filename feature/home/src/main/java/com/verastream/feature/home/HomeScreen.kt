@@ -49,6 +49,7 @@ import com.verastream.core.ui.component.EmptyState
 import com.verastream.core.ui.component.ErrorState
 import com.verastream.core.ui.component.PosterCard
 import com.verastream.core.ui.component.SourceHealthDot
+import com.verastream.core.ui.component.SourceTypeTag
 import com.verastream.data.source.SourceFeed
 import com.verastream.feature.home.live.LiveActivity
 
@@ -186,14 +187,22 @@ private fun SourceSection(
             // 源状态指示灯放在源名前面，只留颜色不写文字，避免标题行太挤
             SourceHealthDot(feed.source.health)
             Spacer(Modifier.width(8.dp))
-            Text(
-                text = feed.source.name,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            // 名字后面跟一个类型小标（CMS / JAR / PY / JS），颜色区分类型
+            Row(
                 modifier = Modifier.weight(1f),
-            )
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = feed.source.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(Modifier.width(6.dp))
+                SourceTypeTag(feed.source.type)
+            }
             TextButton(onClick = { onOpenBrowse(feed.source.id, feed.source.name) }) {
                 Text("全部")
             }
