@@ -15,6 +15,9 @@
     - 构建结束清理残留 java 进程。
     - 产物复制为 VeraStream-<版本>-normal-<variant>.apk 放在项目根目录。
 
+    双击运行时请用同目录的 build-normal.bat：它会自动切到 normal 分支，
+    并在结束时停住窗口，避免报错一闪就关掉看不到原因。
+
 .PARAMETER Install
     构建完成后通过 adb 覆盖安装到已连接设备（需开启 USB 调试）。
 
@@ -45,37 +48,55 @@ param(
     [switch]$NoCommit
 )
 
-. (Join-Path $PSScriptRoot 'build-common.ps1')
+$ErrorActionPreference = 'Stop'
 
-Assert-CurrentBranch -Expected 'normal' -AllowAny:$AllowOtherBranch
+try {
+    . (Join-Path $PSScriptRoot 'build-common.ps1')
 
-$gradlew = Initialize-BuildEnv -RequireKeystore:(-not $DebugApk)
+    Assert-CurrentBranch -Expected 'normal' -AllowAny:$AllowOtherBranch
 
-$variant = if ($DebugApk) { 'debug' } else { 'release' }
-$variantTask = $variant.Substring(0, 1).ToUpper() + $variant.Substring(1)
+    $gradlew = Initialize-BuildEnv -RequireKeystore:(-not $DebugApk)
 
-$versionInfo = Get-NextVersion
-Set-GradleVersion -VersionInfo $versionInfo
+    $variant = if ($DebugApk) { 'debug' } else { 'release' }
+    $variantTask = $variant.Substring(0, 1).ToUpper() + $variant.Substring(1)
 
-Write-Host ""
-Write-Host "[build] VeraStream $($versionInfo.Version) 普通版（$variant）" -ForegroundColor Cyan
+    $versionInfo = Get-NextVersion
+    Set-GradleVersion -VersionInfo $versionInfo
 
-$result = Invoke-GradleAssemble -Gradlew $gradlew -Clean:$Clean -Tasks @(":app:assembleFull$variantTask")
+    Write-Host ""
+    Write-Host "[build] VeraStream $($versionInfo.Version) 普通版（$variant）" -ForegroundColor Cyan
 
-if ($result.ExitCode -ne 0) {
-    Restore-GradleVersion -VersionInfo $versionInfo
-    throw "构建失败，退出码 $($result.ExitCode)（版本号已回滚到 $($versionInfo.CurrentVersion)）"
-}
+    $result = Invoke-GradleAssemble -Gradlew $gradlew -Clean:$Clean -Tasks @(":app:assembleFull$variantTask")
 
-Write-Host ""
-Write-Host "[done ] 构建成功，耗时 $($result.Minutes) 分钟" -ForegroundColor Green
+    if ($result.ExitCode -ne 0) {
+        Restore-GradleVersion -VersionInfo $versionInfo
+        throw "构建失败，退出码 $($result.ExitCode)（版本号已回滚到 $($versionInfo.CurrentVersion)）"
+    }
 
-$apks = @()
-$apks += Copy-BuildApk -Edition 'full' -NameTag 'normal' -Variant $variant `
-    -Version $versionInfo.Version -BuildStartedAt $result.StartedAt
+    Write-Host ""
+    Write-Host "[done ] 构建成功，耗时 $($result.Minutes) 分钟" -ForegroundColor Green
 
-Save-VersionBaseline -VersionInfo $versionInfo -Skip:$NoCommit
+    $apks = @()
+    $apks += Copy-BuildApk -Edition 'full' -NameTag 'normal' -Variant $variant `
+        -Version $versionInfo.Version -BuildStartedAt $result.StartedAt
 
-if ($Install) {
-    Install-BuildApks -Apks $apks
+    Save-VersionBaseline -VersionInfo $versionInfo -Skip:$NoCommit
+
+    if ($Install) {
+        Install-BuildApks -Apks $apks
+    }
+} catch {
+    $message = $_.Exception.Message
+    Write-Host ""
+    Write-Host "[失败] $message" -ForegroundColor Red
+    if ($message -like '*本脚本只用于*') {
+        Write-Host "[提示] 先切到 normal 分支再运行，例如：git checkout normal" -ForegroundColor Yellow
+        Write-Host "       或者直接双击同目录的 build-normal.bat，它会自动帮你切分支。" -ForegroundColor Yellow
+    }
+    Write-Host ""
+    # 双击运行时控制台窗口会立刻关闭，这里等一次回车，错误原因才看得清
+    if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsInputRedirected) {
+        Read-Host "按回车键关闭窗口" | Out-Null
+    }
+    exit 1
 }
