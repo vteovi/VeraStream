@@ -705,9 +705,11 @@ private fun SniffLayer(
             val cookie = runCatching { CookieManager.getInstance().getCookie(media) }.getOrNull()
             val outgoing =
                 if (cookie.isNullOrBlank()) captured else captured + ("Cookie" to cookie)
+            // 网页直播给的多半是 http-flv，ExoPlayer 没有 FLV 解析器，能播的只有 HLS
+            val playable = media.toPlayableUrl()
             scope.launch(Dispatchers.IO) {
                 // 地址还得真的能用：403 页面、已过期的广告流不能直接丢给播放器
-                if (!isUsableMediaUrl(media, outgoing)) {
+                if (!isUsableMediaUrl(playable, outgoing)) {
                     reported.set(false)
                     return@launch
                 }
@@ -718,7 +720,7 @@ private fun SniffLayer(
                             view.loadUrl("about:blank")
                         }
                     }
-                    latestOnSniffed(media, outgoing)
+                    latestOnSniffed(playable, outgoing)
                 }
             }
         }
@@ -924,6 +926,20 @@ private fun WebView.injectSniffScript() {
 private fun String.looksLikeMediaRequest(): Boolean {
     val path = substringBefore('#').substringBefore('?').lowercase()
     return SNIFF_MEDIA_SUFFIXES.any { path.endsWith(it) }
+}
+
+/**
+ * 网页直播直出的多是 http-flv（斗鱼就是 `hou3a.douyucdn2.cn/live/xxx.flv?wsAuth=...&token=...`），
+ * 而 ExoPlayer 没有 FLV 解析器，原样交给它必然播不了。
+ *
+ * 这类 CDN 的 token 对 HLS 同样有效：只把路径后缀换成 `.m3u8`，其余参数原样保留，
+ * 就能拿到标准的 `#EXTM3U` 主清单（实测不需要 Referer、也不需要 Cookie）。
+ */
+private fun String.toPlayableUrl(): String {
+    val queryStart = indexOf('?').let { if (it < 0) length else it }
+    val path = substring(0, queryStart)
+    if (!path.endsWith(".flv", ignoreCase = true)) return this
+    return path.dropLast(4) + ".m3u8" + substring(queryStart)
 }
 
 /**
