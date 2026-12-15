@@ -149,11 +149,15 @@ fun DetailScreen(
                         }
                 }
 
-                is AppResult.Failure -> Toast.makeText(
-                    context,
-                    result.error.message ?: "解析播放地址失败",
-                    Toast.LENGTH_SHORT,
-                ).show()
+                is AppResult.Failure -> {
+                    val message = result.error.message ?: "解析播放地址失败"
+                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                    // 外部播放器拿不到直链的线路（网页类爬虫源、解析超时），直接转内置播放接着处理，
+                    // 别让用户点了"播放"却什么都没发生
+                    if (message == NEED_INNER_PLAYER_MESSAGE || message == EXTERNAL_SLOW_MESSAGE) {
+                        viewModel.buildTarget(episodeIndex, fromResume = fromResume)?.let(onPlay)
+                    }
+                }
             }
         }
     }
