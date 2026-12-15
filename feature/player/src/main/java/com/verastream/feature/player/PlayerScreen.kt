@@ -11,9 +11,11 @@ import android.media.AudioManager
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
@@ -705,6 +707,17 @@ private fun SniffLayer(
                     // 不能要求用户手势：网页自己触发播放时才会去拉流
                     settings.mediaPlaybackRequiresUserGesture = false
                     settings.userAgentString = SNIFF_USER_AGENT
+                    // 播放页是 https、拉流地址却常是 http 的（斗鱼 / 各类 flv 直播）：
+                    // 默认策略会直接掐掉混合内容请求，表现为「页面加载完了却一个媒体请求都没有」。
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                    // 播放器常把播放页开在弹窗 / 新窗口里，不给开就永远等不到流
+                    settings.javaScriptCanOpenWindowsAutomatically = true
+                    // 有的播放器要等图片等资源加载完才初始化，挡图会拖到嗅探超时
+                    settings.loadsImagesAutomatically = true
+                    settings.blockNetworkImage = false
+                    // 视频托管站的播放器多半嵌在 iframe 里，没有第三方 Cookie 就拿不到流
+                    CookieManager.getInstance().setAcceptCookie(true)
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     webViewClient = object : WebViewClient() {
                         override fun shouldInterceptRequest(
                             view: WebView,
@@ -830,13 +843,19 @@ private const val SNIFF_TIMEOUT_MS = 25_000L
 
 private const val SNIFF_TIMEOUT_MESSAGE = "未嗅探到播放地址，可能需要在网页里点一下播放"
 
-/** 嗅探用的移动端 UA：桌面 UA 常被站点要求登录或跳转 App。 */
+/**
+ * 嗅探用的 UA 必须是桌面 Chrome，与 TVBox 的 `Utils.UaWinChrome` 保持一致。
+ *
+ * 移动 UA 会被斗鱼这类站识别成「手机访问」，直接跳到下载 App 的移动站，房间页根本不起播，
+ * 嗅探只能空等到超时（TVBox 的逻辑也是：UA 里没有 Mozilla 就强制换成桌面 Chrome）。
+ */
 private const val SNIFF_USER_AGENT =
-    "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+        "(KHTML, like Gecko) Chrome/94.0.4606.54 Safari/537.36"
 
 private const val SNIFF_BRIDGE_NAME = "__vsSniff"
 
-private val SNIFF_MEDIA_SUFFIXES = listOf(".m3u8", ".flv", ".mp4", ".m4a")
+private val SNIFF_MEDIA_SUFFIXES = listOf(".m3u8", ".flv", ".mp4", ".m4v", ".mpd", ".m4a")
 
 /**
  * 页面脚本里把 m3u8/flv 地址拼出来再塞给 `<video>`，静态抓源码抓不到，

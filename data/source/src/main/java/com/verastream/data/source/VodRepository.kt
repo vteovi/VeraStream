@@ -363,7 +363,7 @@ class VodRepository @Inject constructor(
             // 直播类源（IPTV / 「直播」JS 源）的 vod_id 常常就是频道地址，
             // 脚本的 detail 经常会直接报错或什么都不回。这种 id 先按直播兜底，
             // 否则用户看到的就是「打开失败」，明明地址就在手里。
-            val live = liveDetail(null, vodId)
+            val live = liveDetail(null, vodId) ?: crawlerPlayableDetail(source, vodId)
             if (live == null) {
                 sourceRepository.recordOutcome(source, false)
                 return@withContext result
@@ -394,7 +394,7 @@ class VodRepository @Inject constructor(
         }
         // 直播类源：详情里没有线路，但 vod_id（或详情里的播放字段）带着频道 / 列表地址
         if (lines.isEmpty()) {
-            val live = liveDetail(vod, vodId)
+            val live = liveDetail(vod, vodId) ?: crawlerPlayableDetail(source, vodId, vod)
             if (live != null) {
                 vod = live
                 lines = parseLines(live, source)
@@ -446,6 +446,28 @@ class VodRepository @Inject constructor(
         }.joinToString("#")
         val base = vod ?: MacCmsVod(vodId = vodId, name = "直播")
         return base.copy(playFrom = "直播", playUrl = playUrl, playNote = null)
+    }
+
+    /**
+     * 爬虫源详情失败、或者详情里没有线路时的兜底：把 vod_id 本身当播放 id，合成一条可点的线路。
+     *
+     * 规则型爬虫（`csp_XBiubiu` 一类站点页爬虫，订阅里的「切片┃斗鱼直播」就是它）的
+     * `playerContent` 并不解析视频，只把站点地址和 id 拼起来、标上 `parse=1`，
+     * 让客户端自己去网页里找流；而这类源的详情规则一旦对不上站点新版页面，
+     * `vod_play_url` 就是空的 —— 界面只剩「该源没有返回可播放的线路」，连点都点不进去。
+     * TVBox 在这种情况下直接按 vod_id 播，这里照做。
+     */
+    private fun crawlerPlayableDetail(
+        source: Source,
+        vodId: String,
+        vod: MacCmsVod? = null,
+    ): MacCmsVod? {
+        if (source.type == SourceType.CMS) return null
+        val id = vodId.trim()
+        // id 里带分隔符会把 play_url 的语法弄坏，宁可放弃兜底
+        if (id.isEmpty() || id.any { it == '$' || it == '#' }) return null
+        val base = vod ?: MacCmsVod(vodId = id, name = id)
+        return base.copy(playFrom = "播放", playUrl = "播放$id", playNote = null)
     }
 
     /** 从 vod_id 这种「分组$$$地址」里挑出真正的直播地址。 */
@@ -541,15 +563,16 @@ class VodRepository @Inject constructor(
      * 详情页本来就持有 [detail]，走这里可以省掉一次详情接口请求，外部播放能立刻拉起。
      */
     suspend fun resolvePlayback(detail: VodDetail, target: PlaybackTarget): AppResult<ResolvedPlayback> {
+        val source = withContext(dispatchers.io) {
+            sourceDao.getById(detail.summary.sourceId)?.toModel()
+        }
         if (detail.lines.isEmpty()) {
+            // 爬虫源走到这里说明连按 vod_id 兜底的线路都没有（detail 里已试过），确实播不了
             return AppResult.Failure(DataError.Empty("该源没有可播放的线路"))
         }
         val lineIndex = target.lineIndex.coerceIn(0, detail.lines.lastIndex)
         val episodes = detail.lines[lineIndex].episodes
         val episodeIndex = if (episodes.isEmpty()) 0 else target.episodeIndex.coerceIn(0, episodes.lastIndex)
-        val source = withContext(dispatchers.io) {
-            sourceDao.getById(detail.summary.sourceId)?.toModel()
-        }
         // 有的线路给的是网页播放页，先换成页面里的真实媒体地址再交给播放器
         return when (val playable = resolvePlayPage(detail, lineIndex, episodeIndex, source)) {
             is AppResult.Success -> AppResult.Success(
