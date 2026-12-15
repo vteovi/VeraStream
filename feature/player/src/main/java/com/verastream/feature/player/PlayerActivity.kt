@@ -54,8 +54,8 @@ class PlayerActivity : FragmentActivity() {
     /** 是否处于画中画模式：用于识别“从画中画直接进入后台”（点了关闭按钮）。 */
     private var inPipMode = false
 
-    /** 设置里的播放方向策略，进入页面后从设置流里同步。 */
-    private var playerOrientation = PlayerOrientation.FOLLOW_SYSTEM
+    /** 设置里的播放方向策略，进入页面后从设置流里同步（与 AppSettings 的默认值保持一致）。 */
+    private var playerOrientation = PlayerOrientation.FOLLOW_VIDEO
 
     /** 页面是否已经进入后台（onStop 之后、onStart 之前）。 */
     private var activityStopped = false
