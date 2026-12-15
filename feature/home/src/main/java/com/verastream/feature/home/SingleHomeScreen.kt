@@ -86,6 +86,7 @@ import com.verastream.core.ui.component.PosterSizeSpec
 import com.verastream.core.ui.component.WaterfallPosterCard
 import com.verastream.core.ui.component.CategoryTabRow
 import com.verastream.core.ui.component.SourceHealthDot
+import com.verastream.core.ui.component.SourceTypeTag
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
@@ -560,8 +561,12 @@ private fun SourceSelector(
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 230.dp),
+                modifier = Modifier.widthIn(max = 200.dp),
             )
+            if (current != null) {
+                Spacer(Modifier.width(6.dp))
+                SourceTypeTag(current.type)
+            }
             Icon(Icons.Filled.ArrowDropDown, contentDescription = "切换源")
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
@@ -594,6 +599,9 @@ private fun SourceSelector(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    Spacer(Modifier.width(8.dp))
+                    // 名字后面跟类型小标，同名列多的时候靠它区分是采集站还是爬虫
+                    SourceTypeTag(source.type)
                     if (source.id == current?.id) {
                         Icon(Icons.Filled.Check, contentDescription = "当前源")
                     }
