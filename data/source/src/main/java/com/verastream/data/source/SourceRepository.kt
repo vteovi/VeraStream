@@ -347,6 +347,12 @@ class SourceRepository @Inject constructor(
                 }
                 .awaitAll()
         }
+        // 收尾兜底：单个源检测时就写过一次开关，这里再按本次结果整批回写一遍。
+        // 某个源中途抛异常、或异常被上层吞掉时，最终落库的开关也一定和检测结论一致。
+        // 分块是因为 SQLite 的变量数上限，源很多时不至于一条 SQL 塞爆。
+        sources.map { it.id }.chunked(SYNC_CHUNK_SIZE).forEach { chunk ->
+            runCatching { sourceDao.syncEnabledFor(chunk) }
+        }
     }
 
     /** 检测分组：采集站按域名归组（同一站点串行），爬虫源各自一组。 */
@@ -554,6 +560,9 @@ class SourceRepository @Inject constructor(
 
         /** 爬虫检测在用户设置的读超时之上再宽限的时间，用来容纳 jar 下载与初始化。 */
         const val JAR_TIMEOUT_GRACE_MS = 10_000L
+
+        /** 体检收尾回写开关时一条 SQL 处理多少个 id（SQLite 变量数有限，分块更安全）。 */
+        const val SYNC_CHUNK_SIZE = 200
 
         /** `.js?xxx` / `.js#xxx` 这类带参数的脚本地址。 */
         val JS_QUERY = Regex("""\.js[?#]""")

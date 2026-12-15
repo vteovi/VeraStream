@@ -48,6 +48,16 @@ interface SourceDao {
     @Query("UPDATE sources SET enabled = :enabled WHERE id = :id")
     suspend fun setEnabled(id: Long, enabled: Boolean)
 
+    /**
+     * 体检收尾时按结果统一回写开关：可用就开，不稳定 / 不可用就关，未检测的不动。
+     * 单条检测里也会写一次，这里再按本次检测的整批结果落一遍，避免个别源中途异常漏写。
+     */
+    @Query(
+        "UPDATE sources SET enabled = CASE WHEN health = 'OK' THEN 1 ELSE 0 END " +
+            "WHERE id IN (:ids) AND health != 'UNKNOWN'",
+    )
+    suspend fun syncEnabledFor(ids: List<Long>): Int
+
     @Query("UPDATE sources SET sort_order = :sortOrder WHERE id = :id")
     suspend fun setSortOrder(id: Long, sortOrder: Int)
 
