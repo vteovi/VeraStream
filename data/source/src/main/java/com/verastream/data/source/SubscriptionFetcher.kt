@@ -41,9 +41,13 @@ class SubscriptionFetcher @Inject constructor(
         val start = normalizeUrl(input)
             ?: return AppResult.Failure(DataError.Parse("请输入合法的 http(s) 链接"))
 
+        // 顺序有讲究：设置里的 UA 优先（多数配置站靠它分流），其次 TVBox 的 okhttp，
+        // 最后才是浏览器 UA —— 像「饭太硬」这类导航站只对浏览器 UA 返回网页，
+        // 其它 UA 一律回一张图片，拿不到页面就永远解析不出里面的接口地址。
         val userAgents = listOf(
             settings.userAgent.ifBlank { AppSettings.DEFAULT_USER_AGENT },
             TVBOX_USER_AGENT,
+            BROWSER_USER_AGENT,
         ).distinct()
 
         var lastError: DataError? = null
@@ -60,7 +64,7 @@ class SubscriptionFetcher @Inject constructor(
                                 FetchedConfig(result.value.body, result.value.finalUrl),
                             )
                         }
-                        if (page == null) page = result.value
+                        if (page == null && isHtmlPage(result.value.body)) page = result.value
                     }
                 }
             }
@@ -165,67 +169,122 @@ class SubscriptionFetcher @Inject constructor(
         return text.startsWith("2423") && text.length > 64 && HEX_PATTERN.matches(text)
     }
 
-    /** 从网页里提取配置候选地址：属性链接 + 正文裸链接，相对地址按页面地址补全。 */
+    /**
+     * 是不是一个真正的网页。
+     * 有些站点对非浏览器 UA 直接回图片（Content-Type 还常常写错），
+     * 那种字节流会被解码成一串乱码，当成页面去解析只会白跑一轮，这里要挡掉。
+     */
+    private fun isHtmlPage(body: String): Boolean {
+        if (body.isEmpty()) return false
+        val head = body.take(2048).lowercase()
+        return head.contains("<html") || head.contains("<!doctype") || head.contains("<meta") ||
+            head.contains("<body") || head.contains("<div") || head.contains("<script")
+    }
+
+    /**
+     * 从网页里提取配置候选地址：属性链接 + 正文裸链接，相对地址按页面地址补全。
+     *
+     * 两类链接的判据不同：
+     * - `data-clipboard-text`：导航页里「接口配置（点击复制）」区块的正是它，
+     *   值就是可直接用的接口，形态五花八门（`/tv`、`.bmp` 伪装的加密配置、有无扩展名都有），
+     *   所以只排掉真正的静态资源，其余全收；
+     * - `href` / 正文裸链接：要带配置特征（`.json`、`tvbox`、`provide/vod` 之类）才收，
+     *   否则网盘、App 下载页这些无关链接会挤掉真正有用的候选。
+     */
     private fun extractConfigLinks(html: String, baseUrl: String): List<String> {
         val base = runCatching { URI(baseUrl) }.getOrNull() ?: return emptyList()
         val out = LinkedHashSet<String>()
 
-        fun add(raw: String) {
+        fun resolveValue(raw: String): String? {
             var value = raw.trim().replace("&amp;", "&")
             // 正文里的裸链接后面常跟着中文标点
             while (value.isNotEmpty() && TRAILING_PUNCT.indexOf(value.last()) >= 0) {
                 value = value.dropLast(1)
             }
-            if (value.isEmpty()) return
+            if (value.isEmpty()) return null
             val lowerRaw = value.lowercase()
             if (lowerRaw.startsWith("javascript:") || lowerRaw.startsWith("mailto:") ||
                 lowerRaw.startsWith("data:") || lowerRaw.startsWith("#")
             ) {
-                return
+                return null
             }
-            val full = runCatching { base.resolve(value).toString() }.getOrNull() ?: return
-            if (!full.startsWith("http://") && !full.startsWith("https://")) return
-            if (full.equals(baseUrl, ignoreCase = true)) return
-            val lower = full.lowercase()
-            // 采集接口直接收；其余要求不是资源文件、且带「配置」特征
-            if (!MACCMS_PATTERN.containsMatchIn(lower)) {
-                if (ASSET_PATTERN.containsMatchIn(lower)) return
-                if (!CONFIG_HINT.containsMatchIn(lower)) return
-            }
+            val full = runCatching { base.resolve(value).toString() }.getOrNull() ?: return null
+            if (!full.startsWith("http://") && !full.startsWith("https://")) return null
+            if (full.equals(baseUrl, ignoreCase = true)) return null
+            return full
+        }
+
+        // 复制区里的接口地址：几乎不会错，尽力多留几个
+        fun addClipboard(raw: String) {
+            val full = resolveValue(raw) ?: return
+            if (ASSET_PATTERN.containsMatchIn(full.lowercase())) return
             out += full
         }
 
-        ATTRIBUTE_LINKS.findAll(html).forEach { add(it.groupValues[1]) }
-        BARE_LINKS.findAll(html).forEach { add(it.value) }
+        fun addGeneric(raw: String) {
+            val full = resolveValue(raw) ?: return
+            val lower = full.lowercase()
+            if (ASSET_PATTERN.containsMatchIn(lower)) return
+            if (!MACCMS_PATTERN.containsMatchIn(lower) && !CONFIG_HINT.containsMatchIn(lower)) return
+            out += full
+        }
 
-        // 采集接口与 .json 优先试
+        CLIPBOARD_LINKS.findAll(html).forEach { addClipboard(it.groupValues[1]) }
+        ATTRIBUTE_LINKS.findAll(html).forEach { addGeneric(it.groupValues[1]) }
+        BARE_LINKS.findAll(html).forEach { addGeneric(it.value) }
+
+        // 先试最像配置的：采集接口与 .json 排最前，其次带 tvbox/接口 特征的，
+        // 最后才是 .bmp、无扩展名的短路径这类"可能是、也可能只是张图"的
         return out.sortedBy { link ->
             val lower = link.lowercase()
-            if (lower.contains(".json") || MACCMS_PATTERN.containsMatchIn(lower)) 0 else 1
+            when {
+                lower.contains(".json") || MACCMS_PATTERN.containsMatchIn(lower) -> 0
+                lower.contains("tvbox") || CONFIG_HINT.containsMatchIn(lower) -> 1
+                lower.contains(".txt") -> 2
+                else -> 3
+            }
         }.take(MAX_CANDIDATES)
     }
 
     private companion object {
         const val TIMEOUT_GRACE_MS = 5_000L
-        const val MAX_CANDIDATES = 6
+        const val MAX_CANDIDATES = 8
 
-        /** 导航页里逐个试链接的总时限。 */
-        const val CANDIDATE_BUDGET_MS = 20_000L
+        /** 导航页里逐个试链接的总时限；一个页面可能挂七八个接口，给足时间才能轮到能用的那个。 */
+        const val CANDIDATE_BUDGET_MS = 30_000L
 
         /** 部分站点（如 box.iqinu.com）只对 TVBox 的 okhttp UA 返回配置。 */
         const val TVBOX_USER_AGENT = "okhttp/3.15.0"
 
+        /**
+         * 反过来，导航站一类只对浏览器 UA 吐网页。
+         * 纯文本浏览器的 UA 容易被 CDN 拦，带齐 Chrome 的完整 UA 更稳。
+         */
+        const val BROWSER_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) " +
+                "Chrome/120.0.0.0 Mobile Safari/537.36"
+
         val HEX_PATTERN = Regex("^[0-9a-fA-F]+$")
         val SCHEME_ONLY = Regex("^(https?):(?!//)", RegexOption.IGNORE_CASE)
         val SCHEME_PREFIX = Regex("^[a-zA-Z][a-zA-Z0-9+.\\-]*://")
+        val CLIPBOARD_LINKS = Regex(
+            """data-clipboard-text\s*=\s*["']([^"']+)["']""",
+            RegexOption.IGNORE_CASE,
+        )
         val ATTRIBUTE_LINKS = Regex(
-            """(?:href|src|data-url|data-src|data-href|data-clipboard-text)\s*=\s*["']([^"']+)["']""",
+            """(?:href|src|data-url|data-src|data-href)\s*=\s*["']([^"']+)["']""",
             RegexOption.IGNORE_CASE,
         )
         val BARE_LINKS = Regex("""https?://[^\s"'<>()]+""", RegexOption.IGNORE_CASE)
         val MACCMS_PATTERN = Regex("api\\.php|provide/vod", RegexOption.IGNORE_CASE)
+
+        /**
+         * 真正的静态资源扩展名。
+         * 注意别把 `.bmp` / `.txt` 算进来：TVBox 生态里 `.bmp` 经常是加密配置的伪装后缀，
+         * 而 `.txt` 就是最普通的配置格式。
+         */
         val ASSET_PATTERN = Regex(
-            """\.(?:css|js|mjs|png|jpe?g|gif|webp|svg|ico|bmp|woff2?|ttf|eot|mp4|m3u8|html?)(?:[?#]|$)""",
+            """\.(?:css|js|mjs|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot|mp4|m3u8|html?)(?:[?#]|$)""",
             RegexOption.IGNORE_CASE,
         )
         val CONFIG_HINT = Regex("""tvbox|config|interface|接口|\.json|\.txt""", RegexOption.IGNORE_CASE)
