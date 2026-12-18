@@ -15,6 +15,8 @@ import com.verastream.data.source.VodRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -54,8 +56,28 @@ data class SearchUiState(
     val layout: String = "Poster",
     /** 海报尺寸档位：优先用该站点自己的设置，没有则用设置里的默认尺寸。 */
     val posterSize: String = "Small",
+    /** 聚合搜索（全部站点）的展示方式：List 分组横排 / Poster / Landscape / Waterfall。 */
+    val searchLayout: String = "List",
+    /** 聚合搜索正在加载各站点的下一页。 */
+    val loadingMoreAll: Boolean = false,
+    /** 启用中的站点总数，用来告诉用户「一共搜了几个站」。 */
+    val totalSources: Int = 0,
+    /** 设置里的聚合搜索站点上限。 */
+    val sourceCap: Int = 30,
+    /** 本次聚合搜索使用的站点上限；0 表示按设置里的上限。 */
+    val searchLimit: Int = 0,
 ) {
     val hasResult: Boolean get() = groups.any { it.hits.isNotEmpty() }
+
+    /** 这一轮实际会搜多少个站。 */
+    val activeLimit: Int get() = if (searchLimit > 0) searchLimit else sourceCap
+
+    /** 还有站点没被搜到（超过上限的那部分）。 */
+    val hasUnsearchedSources: Boolean get() = totalSources > activeLimit
+
+    /** 还有站点的下一页没搜：聚合搜索的「继续加载」按钮据此显示。 */
+    val hasMoreAllPages: Boolean
+        get() = !scopedToSource && groups.any { it.error == null && it.page < it.pageCount }
 }
 
 @HiltViewModel
@@ -104,8 +126,19 @@ class SearchViewModel @Inject constructor(
                     ?: sources.firstOrNull { it.enabled && it.id == settings.singleHomeSourceId }
                     ?: sources.firstOrNull { it.enabled }
                 _uiState.update {
-                    it.copy(currentSourceId = current?.id, currentSourceName = current?.name)
+                    it.copy(
+                        currentSourceId = current?.id,
+                        currentSourceName = current?.name,
+                        totalSources = sources.count { source -> source.enabled },
+                        sourceCap = settings.maxSearchSources,
+                    )
                 }
+            }
+        }
+        // 聚合搜索的展示方式（分组横排 / 海报 / 瀑布流）单独记，不和某个源的分类页设置混用
+        viewModelScope.launch {
+            settingsRepository.searchLayout().collect { name ->
+                if (name != null) _uiState.update { it.copy(searchLayout = name) }
             }
         }
         // 本站搜索沿用该源在分类页的展示方式与全局海报尺寸
@@ -202,7 +235,13 @@ class SearchViewModel @Inject constructor(
                 val localGroups = searchLibrary(value)
                 _uiState.update { it.copy(groups = localGroups) }
             } else {
-                vodRepository.search(value, sourceId = sourceId).collect { group ->
+                // 聚合搜索按站点上限搜：默认用设置里的上限，点过「搜索全部站点」后放开
+                val limit = if (sourceId == null) {
+                    _uiState.value.searchLimit.takeIf { it > 0 }
+                } else {
+                    null
+                }
+                vodRepository.search(value, sourceId = sourceId, sourceLimit = limit).collect { group ->
                     _uiState.update { state ->
                         // 按返回顺序追加，不再重排：结果边到边排，列表只向下增长，
                         // 免得新插入的源把已有内容顶下去、看起来像停在中间
@@ -319,6 +358,96 @@ class SearchViewModel @Inject constructor(
                 )
             }
         }
+    }
+
+    /** 海报尺寸：本站搜索记在该源上，聚合搜索记成全局默认。 */
+    fun setPosterSize(value: String) {
+        val state = _uiState.value
+        _uiState.update { it.copy(posterSize = value) }
+        val sourceId = if (state.scopedToSource) {
+            state.currentSourceId ?: scopedSourceId
+        } else {
+            null
+        }
+        viewModelScope.launch {
+            if (sourceId != null) {
+                settingsRepository.setPosterSize(sourceId, value)
+            } else {
+                settingsRepository.setDefaultPosterSize(value)
+            }
+        }
+    }
+
+    /** 视图切换按钮：和单源首页 / 分类页同一套（竖版→横向→瀑布流循环）。 */
+    fun setLayout(value: String) {
+        if (_uiState.value.scopedToSource) {
+            val sourceId = _uiState.value.currentSourceId ?: scopedSourceId ?: return
+            _uiState.update { it.copy(layout = value) }
+            viewModelScope.launch { settingsRepository.setBrowseLayout(sourceId, value) }
+        } else {
+            _uiState.update { it.copy(searchLayout = value) }
+            viewModelScope.launch { settingsRepository.setSearchLayout(value) }
+        }
+    }
+
+    /**
+     * 聚合搜索加载更多：每个有结果的站点各翻一页。
+     *
+     * 站点搜索接口一次只回一页（通常 20 条），以前聚合搜索只取第一页，
+     * 想看更多只能切到「当前站点」逐站找。这里对每个站点并发翻页，
+     * 按 vodId 去重后接在各自分组后面。
+     */
+    fun loadMoreAll() {
+        val state = _uiState.value
+        if (state.scopedToSource || state.searching || state.loadingMoreAll) return
+        val keyword = state.query.trim()
+        if (keyword.isBlank()) return
+        val targets = state.groups.filter { it.error == null && it.page < it.pageCount }
+        if (targets.isEmpty()) return
+        val nextPage = targets.associate { it.sourceId to it.page + 1 }
+
+        _uiState.update { it.copy(loadingMoreAll = true) }
+        viewModelScope.launch {
+            val loaded = targets.map { group ->
+                async {
+                    val collected = mutableListOf<SearchGroup>()
+                    vodRepository.search(
+                        keyword,
+                        page = nextPage.getValue(group.sourceId),
+                        sourceId = group.sourceId,
+                    ).collect { collected += it }
+                    group.sourceId to collected.firstOrNull { it.error == null }
+                }
+            }.awaitAll().toMap()
+
+            _uiState.update { current ->
+                current.copy(
+                    groups = current.groups.map { group ->
+                        if (!loaded.containsKey(group.sourceId)) return@map group
+                        val page = loaded[group.sourceId]
+                        if (page == null) {
+                            // 这页没拉到：页码照样前进，免得一直卡在同一个坏页上
+                            group.copy(page = nextPage.getValue(group.sourceId))
+                        } else {
+                            group.copy(
+                                hits = (group.hits + page.hits).distinctBy { it.vodId },
+                                page = page.page,
+                                pageCount = page.pageCount.coerceAtLeast(1),
+                            )
+                        }
+                    },
+                    loadingMoreAll = false,
+                )
+            }
+        }
+    }
+
+    /** 把「搜索站点上限」放开到全部启用站点后重搜：默认只搜设置里的前 N 个站。 */
+    fun searchAllSources() {
+        val total = _uiState.value.totalSources
+        if (total <= 0 || _uiState.value.searching) return
+        _uiState.update { it.copy(searchLimit = total) }
+        submit()
     }
 
     fun useKeyword(keyword: String) {

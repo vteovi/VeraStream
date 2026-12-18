@@ -56,6 +56,8 @@ class SettingsRepository @Inject constructor(
         val playerOrientation = stringPreferencesKey("player_orientation")
         /** 外部播放时是否先后台嗅探出爬虫源的真实流地址。 */
         val externalSniff = booleanPreferencesKey("external_sniff")
+        /** 聚合搜索页的展示方式。 */
+        val searchLayout = stringPreferencesKey("search_layout")
         /** 旧版本的全局海报尺寸，升级后作为默认海报尺寸的初值。 */
         val legacyPosterSize = stringPreferencesKey("poster_size")
     }
@@ -157,6 +159,15 @@ class SettingsRepository @Inject constructor(
     suspend fun setBrowseLayout(sourceId: Long, value: String) = edit { it[browseLayoutKey(sourceId)] = value }
 
     private fun browseLayoutKey(sourceId: Long) = stringPreferencesKey("$KEY_BROWSE_LAYOUT$sourceId")
+
+    /** 聚合搜索页的展示方式：分组横排（List）/ 竖向海报 / 横向海报 / 瀑布流。 */
+    fun searchLayout(): Flow<String?> = context.settingsDataStore.data
+        .catch { error ->
+            if (error is IOException) emit(emptyPreferences()) else throw error
+        }
+        .map { it[Keys.searchLayout] }
+
+    suspend fun setSearchLayout(value: String) = edit { it[Keys.searchLayout] = value }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.settingsDataStore.edit(block)

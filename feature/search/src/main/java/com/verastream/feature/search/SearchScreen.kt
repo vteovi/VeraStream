@@ -24,13 +24,24 @@ import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CropLandscape
+import androidx.compose.material.icons.filled.CropPortrait
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.ViewStream
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -39,6 +50,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
@@ -47,10 +59,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -67,7 +82,7 @@ import com.verastream.core.ui.component.PosterSizeSpec
 import com.verastream.core.ui.component.WaterfallPosterCard
 import com.verastream.core.ui.component.toDisplayText
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun SearchScreen(
     onBack: () -> Unit,
@@ -116,9 +131,21 @@ fun SearchScreen(
                             keyboard?.hide()
                         }),
                         trailingIcon = {
-                            if (state.query.isNotEmpty()) {
-                                IconButton(onClick = viewModel::clear) {
-                                    Icon(Icons.Filled.Close, contentDescription = "清空")
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (state.query.isNotEmpty()) {
+                                    IconButton(onClick = viewModel::clear) {
+                                        Icon(Icons.Filled.Close, contentDescription = "清空")
+                                    }
+                                }
+                                // 显式搜索按钮：以前只能靠键盘回车发起搜索
+                                IconButton(
+                                    onClick = {
+                                        viewModel.submit()
+                                        keyboard?.hide()
+                                    },
+                                    enabled = state.query.isNotBlank(),
+                                ) {
+                                    Icon(Icons.Filled.Search, contentDescription = "搜索")
                                 }
                             }
                         },
@@ -135,6 +162,16 @@ fun SearchScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                     }
                 },
+                actions = {
+                    // 与单源首页 / 分类页一致的显示模式按钮：点按循环切换，长按选海报尺寸
+                    SearchLayoutButton(
+                        current = if (state.scopedToSource) state.layout else state.searchLayout,
+                        groupedAvailable = !state.scopedToSource,
+                        posterSize = PosterSizeSpec.fromName(state.posterSize),
+                        onCycle = viewModel::setLayout,
+                        onPickSize = viewModel::setPosterSize,
+                    )
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
                 ),
@@ -147,6 +184,16 @@ fun SearchScreen(
                 canSearchCurrent = state.currentSourceId != null,
                 onSelect = viewModel::setScope,
             )
+            // 聚合搜索的结果条：告诉用户搜了几个站、每站取到多少、还能不能再往后翻
+            if (state.searched && state.groups.isNotEmpty() &&
+                (state.scope == SearchScope.ALL || state.scopedToSource)
+            ) {
+                SearchResultBar(
+                    state = state,
+                    onSearchAll = viewModel::searchAllSources,
+                    onLoadMore = viewModel::loadMoreAll,
+                )
+            }
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 when {
                     state.query.isBlank() -> SearchHistory(
@@ -163,13 +210,13 @@ fun SearchScreen(
                         CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                     }
 
-                    // 输入了但还没按回车：提示用户，不提前请求
+                    // 输入了但还没发起搜索：提示用户，不提前请求
                     !state.searched && state.groups.isEmpty() -> Box(
                         Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "输入完成后按回车开始搜索",
+                            text = "输入完成后点搜索按钮或按回车开始搜索",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -186,6 +233,18 @@ fun SearchScreen(
                         hasMorePages = state.page < state.pageCount,
                         onOpenDetail = onOpenDetail, onSearchVod = onSearchVod,
                         onLoadMore = viewModel::loadMore,
+                    )
+
+                    // 聚合搜索切到海报 / 瀑布流时，各站结果合成一列展示
+                    state.searchView != SearchView.Grouped -> AggregateSearchResults(
+                        groups = state.groups,
+                        view = state.searchView,
+                        posterSize = PosterSizeSpec.fromName(state.posterSize),
+                        loadingMore = state.loadingMoreAll,
+                        hasMorePages = state.hasMoreAllPages,
+                        onOpenDetail = onOpenDetail,
+                        onSearchVod = onSearchVod,
+                        onLoadMore = viewModel::loadMoreAll,
                     )
 
                     else -> LazyColumn(
@@ -499,5 +558,287 @@ private fun SearchGroupSection(
                 }
             }
         }
+    }
+}
+
+/** 搜索结果展示方式：聚合搜索多一档「分组横排」，其余三档与分类页一致。 */
+private enum class SearchView(val value: String) {
+    Grouped("List"),
+    Poster("Poster"),
+    Landscape("Landscape"),
+    Waterfall("Waterfall"),
+    ;
+
+    fun next(groupedAvailable: Boolean): SearchView = when (this) {
+        Grouped -> Poster
+        Poster -> Landscape
+        Landscape -> Waterfall
+        Waterfall -> if (groupedAvailable) Grouped else Poster
+    }
+}
+
+/** 当前该用哪种展示方式：本站搜索跟随该源在分类页的设置。 */
+private val SearchUiState.searchView: SearchView
+    get() = if (scopedToSource) {
+        when (PosterLayout.fromName(layout)) {
+            PosterLayout.Poster -> SearchView.Poster
+            PosterLayout.Landscape -> SearchView.Landscape
+            PosterLayout.Waterfall -> SearchView.Waterfall
+        }
+    } else {
+        SearchView.entries.firstOrNull { it.value == searchLayout } ?: SearchView.Grouped
+    }
+
+/** 显示模式按钮：点按循环切换（分组 → 竖版 → 横向 → 瀑布流），长按选海报尺寸。 */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SearchLayoutButton(
+    current: String,
+    groupedAvailable: Boolean,
+    posterSize: PosterSizeSpec,
+    onCycle: (String) -> Unit,
+    onPickSize: (String) -> Unit,
+) {
+    val view = SearchView.entries.firstOrNull { it.value == current }
+        ?: if (groupedAvailable) SearchView.Grouped else SearchView.Poster
+    var showSizeMenu by remember { mutableStateOf(false) }
+
+    Box {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .combinedClickable(
+                    onClick = { onCycle(view.next(groupedAvailable).value) },
+                    onLongClick = { showSizeMenu = true },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = when (view) {
+                    SearchView.Grouped -> Icons.AutoMirrored.Filled.ViewList
+                    SearchView.Poster -> Icons.Filled.CropPortrait
+                    SearchView.Landscape -> Icons.Filled.CropLandscape
+                    SearchView.Waterfall -> Icons.Filled.ViewStream
+                },
+                contentDescription = when (view) {
+                    SearchView.Grouped -> "当前分组横排，点按切换竖向海报，长按设置海报尺寸"
+                    SearchView.Poster -> "当前竖向海报，点按切换横向海报，长按设置海报尺寸"
+                    SearchView.Landscape -> "当前横向海报，点按切换瀑布流，长按设置海报尺寸"
+                    SearchView.Waterfall -> "当前瀑布流，点按切换分组横排，长按设置海报尺寸"
+                },
+            )
+        }
+        DropdownMenu(expanded = showSizeMenu, onDismissRequest = { showSizeMenu = false }) {
+            PosterSizeSpec.entries.forEach { size ->
+                DropdownMenuItem(
+                    text = { Text("海报尺寸 ${size.label}") },
+                    trailingIcon = {
+                        if (size == posterSize) Icon(Icons.Filled.Check, contentDescription = "已选中")
+                    },
+                    onClick = {
+                        onPickSize(size.name)
+                        showSizeMenu = false
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** 结果条：搜了几个站、用了多少上限、还能不能继续翻页。 */
+@Composable
+private fun SearchResultBar(
+    state: SearchUiState,
+    onSearchAll: () -> Unit,
+    onLoadMore: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = if (state.scopedToSource) {
+                val hits = state.groups.firstOrNull()?.hits?.size ?: 0
+                "已显示 $hits 条 · 第 ${state.page}/${state.pageCount} 页"
+            } else {
+                buildString {
+                    append("已搜 ${state.groups.size} 个站点")
+                    if (state.hasUnsearchedSources) {
+                        append("（共 ${state.totalSources} 个，本次上限 ${state.activeLimit}）")
+                    }
+                    append(" · 每站一次一页")
+                }
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        if (!state.scopedToSource && state.hasUnsearchedSources) {
+            TextButton(onClick = onSearchAll) { Text("搜全部") }
+        }
+        if (!state.scopedToSource && state.hasMoreAllPages) {
+            TextButton(onClick = onLoadMore, enabled = !state.loadingMoreAll) {
+                Text(if (state.loadingMoreAll) "加载中…" else "更多")
+            }
+        }
+    }
+}
+
+/** 海报卡片副标题：站点名 + 备注，聚合视图里能一眼看出这条来自哪个源。 */
+private fun subtitleOf(sourceName: String, remarks: String?): String =
+    if (remarks.isNullOrBlank()) sourceName else "$sourceName · $remarks"
+
+/** 聚合结果合并展示：各站的搜索结果按完成顺序拼成一列，同站同片只留一条。 */
+@Composable
+private fun AggregateSearchResults(
+    groups: List<SearchGroup>,
+    view: SearchView,
+    posterSize: PosterSizeSpec,
+    loadingMore: Boolean,
+    hasMorePages: Boolean,
+    onOpenDetail: (Long, String, String) -> Unit,
+    onSearchVod: (String) -> Unit,
+    onLoadMore: () -> Unit,
+) {
+    val entries = remember(groups) {
+        groups.flatMap { group -> group.hits.map { group.sourceName to it } }
+            .distinctBy { (_, vod) -> vod.sourceId to vod.vodId }
+    }
+    val gridState = rememberLazyGridState()
+    val staggeredState = rememberLazyStaggeredGridState()
+    val ratioCache = remember { mutableStateMapOf<String, Float>() }
+
+    // 滑到接近底部时提前翻下一页，滚动不会停顿
+    LaunchedEffect(view, entries.size) {
+        snapshotFlow {
+            when (view) {
+                SearchView.Waterfall ->
+                    staggeredState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+
+                else -> gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            }
+        }.collect { lastVisible ->
+            if (hasMorePages && lastVisible >= entries.lastIndex - 6) onLoadMore()
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        when (view) {
+            SearchView.Poster -> {
+                val columns = (maxWidth.value / posterSize.posterWidth).toInt().coerceIn(2, 8)
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns),
+                    state = gridState,
+                    contentPadding = PaddingValues(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    gridItems(entries, key = { (_, vod) -> "${vod.sourceId}_${vod.vodId}" }) { entry ->
+                        val (sourceName, vod) = entry
+                        PosterCard(
+                            title = vod.name,
+                            posterUrl = vod.pic,
+                            subtitle = subtitleOf(sourceName, vod.remarks),
+                            width = null,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
+                            onLongClick = { onSearchVod(vod.name) },
+                        )
+                    }
+                    aggregateFooter(loadingMore, hasMorePages, onLoadMore)
+                }
+            }
+
+            SearchView.Landscape -> {
+                val columns = (maxWidth.value / posterSize.landscapeWidth).toInt().coerceIn(1, 5)
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns),
+                    state = gridState,
+                    contentPadding = PaddingValues(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    gridItems(entries, key = { (_, vod) -> "${vod.sourceId}_${vod.vodId}" }) { entry ->
+                        val (sourceName, vod) = entry
+                        PosterCard(
+                            title = vod.name,
+                            posterUrl = vod.pic,
+                            subtitle = subtitleOf(sourceName, vod.remarks),
+                            width = null,
+                            modifier = Modifier.fillMaxWidth(),
+                            aspectRatio = 16f / 10f,
+                            onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
+                            onLongClick = { onSearchVod(vod.name) },
+                        )
+                    }
+                    aggregateFooter(loadingMore, hasMorePages, onLoadMore)
+                }
+            }
+
+            SearchView.Waterfall -> {
+                val columns = (maxWidth.value / posterSize.waterfallWidth).toInt().coerceIn(1, 6)
+                LazyVerticalStaggeredGrid(
+                    columns = StaggeredGridCells.Fixed(columns),
+                    state = staggeredState,
+                    contentPadding = PaddingValues(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalItemSpacing = 14.dp,
+                ) {
+                    staggeredItems(
+                        items = entries,
+                        key = { (_, vod) -> "${vod.sourceId}_${vod.vodId}" },
+                    ) { entry ->
+                        val (sourceName, vod) = entry
+                        WaterfallPosterCard(
+                            title = vod.name,
+                            posterUrl = vod.pic,
+                            subtitle = subtitleOf(sourceName, vod.remarks),
+                            ratio = ratioCache[vod.pic.orEmpty()],
+                            onRatioResolved = { resolved ->
+                                val key = vod.pic.orEmpty()
+                                if (key.isNotEmpty()) ratioCache[key] = resolved
+                            },
+                            onClick = { onOpenDetail(vod.sourceId, vod.vodId, vod.name) },
+                            onLongClick = { onSearchVod(vod.name) },
+                        )
+                    }
+                    item(span = StaggeredGridItemSpan.FullLine) {
+                        AggregateFooterRow(loadingMore, hasMorePages, onLoadMore)
+                    }
+                }
+            }
+
+            SearchView.Grouped -> Unit
+        }
+    }
+}
+
+private fun LazyGridScope.aggregateFooter(
+    loadingMore: Boolean,
+    hasMorePages: Boolean,
+    onLoadMore: () -> Unit,
+) {
+    item(span = { GridItemSpan(maxLineSpan) }) {
+        AggregateFooterRow(loadingMore, hasMorePages, onLoadMore)
+    }
+}
+
+@Composable
+private fun AggregateFooterRow(
+    loadingMore: Boolean,
+    hasMorePages: Boolean,
+    onLoadMore: () -> Unit,
+) {
+    when {
+        loadingMore -> ScopedLoadingRow()
+        hasMorePages -> Box(
+            Modifier.fillMaxWidth().padding(8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            TextButton(onClick = onLoadMore) { Text("加载更多结果") }
+        }
+
+        else -> ScopedNoMoreRow()
     }
 }
