@@ -815,7 +815,13 @@ class VodRepository @Inject constructor(
      * 单源失败只体现在该组的 `error` 上。
      * [sourceId] 不为空时只搜索这一个源（分类页的“本站搜索”）。
      */
-    fun search(keyword: String, page: Int = 1, sourceId: Long? = null): Flow<SearchGroup> = channelFlow {
+    fun search(
+        keyword: String,
+        page: Int = 1,
+        sourceId: Long? = null,
+        /** 聚合搜索最多搜几个站点；为空时用设置里的「搜索站点上限」。 */
+        sourceLimit: Int? = null,
+    ): Flow<SearchGroup> = channelFlow {
         val trimmed = keyword.trim()
         if (trimmed.isEmpty()) return@channelFlow
 
@@ -824,7 +830,7 @@ class VodRepository @Inject constructor(
             if (sourceId != null) {
                 listOfNotNull(sourceDao.getById(sourceId))
             } else {
-                sourceDao.getUsable().take(settings.maxSearchSources)
+                sourceDao.getUsable().take(sourceLimit ?: settings.maxSearchSources)
             }
         }
         val semaphore = Semaphore(SEARCH_CONCURRENCY)
