@@ -194,6 +194,10 @@ fun PlayerScreen(
     // ---------------------------------------------------------------- 画面比例
     var showAspectMenu by remember { mutableStateOf(false) }
     var aspectMode by remember { mutableStateOf(VideoAspectMode.FIT) }
+    /** 自定义比例的数值（宽 / 高），为 null 表示还没设过。 */
+    var customAspectRatio by remember { mutableStateOf<Float?>(null) }
+    var showCustomAspectDialog by remember { mutableStateOf(false) }
+    var customAspectInput by remember { mutableStateOf("") }
 
     // ---------------------------------------------------------------- 字幕
     var showSubtitleSheet by remember { mutableStateOf(false) }
@@ -360,7 +364,12 @@ fun PlayerScreen(
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         // 画面比例：前三档只改拉伸方式；固定比例（16:9 等）在 Compose 层给视频区框一个尺寸，
         // 播放器内部再按 ZOOM 填满这个框，所以竖屏下选 16:9 也能看到一条完整的横向画面。
-        val fixedRatio = aspectMode.fixedRatio
+        // 自定义档取用户填的比值，没填过就退回自适应。
+        val fixedRatio = if (aspectMode == VideoAspectMode.CUSTOM) {
+            customAspectRatio
+        } else {
+            aspectMode.fixedRatio
+        }
         val playerViewContent: @Composable (Modifier) -> Unit = { modifier ->
             AndroidView(
                 factory = { ctx ->
@@ -654,10 +663,16 @@ fun PlayerScreen(
                             onDismissRequest = { showAspectMenu = false },
                         ) {
                             VideoAspectMode.entries.forEach { mode ->
+                                val label = if (mode == VideoAspectMode.CUSTOM) {
+                                    customAspectRatio?.let { "自定义比例…（当前 ${formatAspectRatio(it)}）" }
+                                        ?: mode.label
+                                } else {
+                                    mode.label
+                                }
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            text = mode.label,
+                                            text = label,
                                             color = if (mode == aspectMode) {
                                                 MaterialTheme.colorScheme.primary
                                             } else {
@@ -666,8 +681,16 @@ fun PlayerScreen(
                                         )
                                     },
                                     onClick = {
-                                        aspectMode = mode
                                         showAspectMenu = false
+                                        if (mode == VideoAspectMode.CUSTOM) {
+                                            // 自定义档不直接切，先让用户填宽高比
+                                            customAspectInput = customAspectRatio
+                                                ?.let { formatAspectRatio(it) }
+                                                ?: "21:9"
+                                            showCustomAspectDialog = true
+                                        } else {
+                                            aspectMode = mode
+                                        }
                                     },
                                 )
                             }
@@ -1168,6 +1191,46 @@ fun PlayerScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showOffsetInput = false }) { Text("取消") }
+            },
+        )
+    }
+
+    // 自定义画面比例：按「宽:高」填，画面会被框成这个比例再裁切填满
+    if (showCustomAspectDialog) {
+        AlertDialog(
+            onDismissRequest = { showCustomAspectDialog = false },
+            title = { Text("自定义画面比例") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "填「宽:高」，例如 16:9、2.35:1、4:3；也可以直接填 2.35 这样的比值",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedTextField(
+                        value = customAspectInput,
+                        onValueChange = { customAspectInput = it },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                        placeholder = { Text("例如 21:9") },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val ratio = parseAspectRatioInput(customAspectInput)
+                        if (ratio != null) {
+                            customAspectRatio = ratio
+                            aspectMode = VideoAspectMode.CUSTOM
+                            showCustomAspectDialog = false
+                        } else {
+                            toast(context, "比例填得不对，参考 16:9 或 2.35")
+                        }
+                    },
+                ) { Text("确定") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCustomAspectDialog = false }) { Text("取消") }
             },
         )
     }
@@ -1891,6 +1954,39 @@ private enum class VideoAspectMode(val label: String, val resizeMode: Int, val f
     R21_9("21 : 9", AspectRatioFrameLayout.RESIZE_MODE_ZOOM, 21f / 9f),
     R1_1("1 : 1", AspectRatioFrameLayout.RESIZE_MODE_ZOOM, 1f),
     R9_16("9 : 16（竖屏）", AspectRatioFrameLayout.RESIZE_MODE_ZOOM, 9f / 16f),
+    CUSTOM("自定义比例…", AspectRatioFrameLayout.RESIZE_MODE_ZOOM, null),
+}
+
+/** 自定义比例的显示名：常见比值用「宽:高」，其余用「x.xx:1」。 */
+private fun formatAspectRatio(ratio: Float): String {
+    val known = listOf(
+        16f / 9f to "16:9",
+        16f / 10f to "16:10",
+        4f / 3f to "4:3",
+        21f / 9f to "21:9",
+        2.35f to "2.35:1",
+        2.39f to "2.39:1",
+        1f to "1:1",
+        9f / 16f to "9:16",
+        3f / 4f to "3:4",
+    )
+    known.firstOrNull { abs(it.first - ratio) < 0.02f }?.let { return it.second }
+    return "%.2f:1".format(ratio)
+}
+
+/** 解析「16:9」「2.35」「2.35:1」三种写法；比值限制在 0.2~5，防极端值把画面压成一条线。 */
+private fun parseAspectRatioInput(text: String): Float? {
+    val raw = text.trim().replace('：', ':').replace('/', ':').replace(" ", "")
+    if (raw.isEmpty()) return null
+    val parts = raw.split(':').filter { it.isNotEmpty() }
+    val ratio = if (parts.size == 2) {
+        val w = parts[0].toFloatOrNull()
+        val h = parts[1].toFloatOrNull()
+        if (w != null && h != null && w > 0f && h > 0f) w / h else null
+    } else {
+        raw.toFloatOrNull()
+    }
+    return ratio?.takeIf { it in 0.2f..5f }
 }
 
 /** 把当前轨道表里的文本轨整理成面板可用的条目。 */
