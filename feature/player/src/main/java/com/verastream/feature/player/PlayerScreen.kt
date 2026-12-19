@@ -240,6 +240,25 @@ fun PlayerScreen(
         }
     }
 
+    // 换集时把上一集的字幕丢掉：字幕文件和偏移都是按单集时间轴算的，
+    // 套到下一集上时间点全错，看起来就像偏移没生效
+    val episodeKey = listOf(
+        state.title,
+        state.line?.name.orEmpty(),
+        state.episode?.name.orEmpty(),
+        state.episodeIndex.toString(),
+    ).joinToString("|")
+    LaunchedEffect(episodeKey) {
+        if (subtitleCues.isNotEmpty() || subtitleFileName != null) {
+            subtitleCues = emptyList()
+            subtitleFileName = null
+            subtitleOffsetMs = 0L
+            setEmbeddedSubtitle(player, enabled = true)
+            embeddedSubtitleOn = true
+            toast(context, "已换集，上一集的字幕和时间轴已清空")
+        }
+    }
+
     // 打开字幕面板时，先把剧名清洗成适合搜字幕的关键词填进搜索框
     LaunchedEffect(showSubtitleSheet) {
         if (showSubtitleSheet && onlineQuery.isBlank()) {
@@ -1027,7 +1046,7 @@ fun PlayerScreen(
                         }
                     }
                     Text(
-                        text = "时间轴：${formatSubtitleOffset(subtitleOffsetMs)}",
+                        text = "字幕偏移：${formatSubtitleOffset(subtitleOffsetMs)}",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1041,14 +1060,15 @@ fun PlayerScreen(
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { subtitleOffsetMs -= subtitleStepMs },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        ) { Text("提前") }
+                        // 查询位置 = 播放位置 + 偏移，所以偏移为正时字幕会整条往前移（更早出现）
                         OutlinedButton(
                             onClick = { subtitleOffsetMs += subtitleStepMs },
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        ) { Text("延后") }
+                        ) { Text("字幕提前") }
+                        OutlinedButton(
+                            onClick = { subtitleOffsetMs -= subtitleStepMs },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) { Text("字幕延后") }
                         TextButton(
                             onClick = {
                                 offsetInputText = formatOffsetInput(subtitleOffsetMs)
@@ -1063,6 +1083,12 @@ fun PlayerScreen(
                             ) { Text("归零") }
                         }
                     }
+                    Text(
+                        text = "画面已经出声、字幕还没出来 -> 点「字幕提前」；" +
+                            "字幕比说话快、抢在画面之前 -> 点「字幕延后」",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
 
                 Text(
@@ -1077,6 +1103,11 @@ fun PlayerScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
+                    Text(
+                        text = "内嵌字幕轨由播放器渲染，时间轴偏移对它不起作用；要调时间轴请用外挂 / 在线字幕",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         item {
                             FilterChip(
@@ -1112,7 +1143,7 @@ fun PlayerScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "单位秒：正数把字幕往后推，负数往前拉，可带小数点",
+                        text = "单位秒。正数让字幕更早出现（字幕总是慢半拍时用），负数让字幕更晚出现",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     OutlinedTextField(
