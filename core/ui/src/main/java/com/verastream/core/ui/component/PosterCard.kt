@@ -40,6 +40,8 @@ fun PosterCard(
     width: Dp? = 112.dp,
     /** 图片宽高比：默认 2:3 竖版；横版传 16:10，瀑布流可传不同值形成错落。 */
     aspectRatio: Float = 2f / 3f,
+    /** 是否在图下显示标题：列表模式把标题放到右侧文字区，这里关掉避免重复。 */
+    showTitle: Boolean = true,
     onClick: () -> Unit,
     /** 长按回调：目前用于收藏/历史的长按移除，不传则只有点击。 */
     onLongClick: (() -> Unit)? = null,
@@ -92,16 +94,18 @@ fun PosterCard(
                 )
             }
         }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-        if (!subtitle.isNullOrBlank()) {
+        if (showTitle) {
             Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+        // 副标题独立于标题：列表模式关掉标题后仍有调用方想保留副标题
+        if (!subtitle.isNullOrBlank()) {            Text(
                 text = subtitle,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
