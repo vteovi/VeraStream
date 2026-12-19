@@ -53,6 +53,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -86,6 +89,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -115,6 +119,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.graphics.Shadow
@@ -205,6 +210,17 @@ fun PlayerScreen(
     var textTracks by remember { mutableStateOf<List<TextTrackEntry>>(emptyList()) }
     /** 内嵌字幕是否开启；挂上外挂字幕时自动关掉，避免两层文字叠在一起。 */
     var embeddedSubtitleOn by remember { mutableStateOf(true) }
+    /** 时间轴一次挪多少（0.5 / 5 / 30 秒），配合下面的直接输入覆盖几分钟的偏移。 */
+    var subtitleStepMs by remember { mutableLongStateOf(SUBTITLE_OFFSET_STEP_MS) }
+    /** 直接输入偏移秒数的对话框。 */
+    var showOffsetInput by remember { mutableStateOf(false) }
+    var offsetInputText by remember { mutableStateOf("") }
+    /** 在线字幕库：搜索词、结果、搜索中、正在下载哪条。 */
+    var onlineQuery by remember { mutableStateOf("") }
+    var onlineResults by remember { mutableStateOf<List<OnlineSubtitle>>(emptyList()) }
+    var onlineSearching by remember { mutableStateOf(false) }
+    var onlineLoadingUrl by remember { mutableStateOf<String?>(null) }
+    var onlineError by remember { mutableStateOf<String?>(null) }
 
     val scope = rememberCoroutineScope()
     val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -220,6 +236,61 @@ fun PlayerScreen(
                 toast(context, "字幕已加载，共 ${cues.size} 条")
             }.onFailure { error ->
                 toast(context, error.message ?: "字幕加载失败")
+            }
+        }
+    }
+
+    // 打开字幕面板时，先把剧名清洗成适合搜字幕的关键词填进搜索框
+    LaunchedEffect(showSubtitleSheet) {
+        if (showSubtitleSheet && onlineQuery.isBlank()) {
+            onlineQuery = OnlineSubtitleApi.suggestQuery(state.title)
+        }
+    }
+
+    val searchOnlineSubtitles: () -> Unit = {
+        val keyword = onlineQuery.trim()
+        if (keyword.isEmpty()) {
+            onlineError = "先输入片名再搜索"
+        } else if (!onlineSearching) {
+            scope.launch {
+                onlineSearching = true
+                onlineError = null
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { OnlineSubtitleApi.search(keyword) }
+                }
+                result.onSuccess { list ->
+                    onlineResults = list
+                    if (list.isEmpty()) onlineError = "没搜到字幕，换个关键词试试"
+                }.onFailure { error -> onlineError = error.message ?: "搜索失败" }
+                onlineSearching = false
+            }
+        }
+    }
+
+    val loadOnlineSubtitle: (OnlineSubtitle) -> Unit = { item ->
+        if (onlineLoadingUrl == null) {
+            scope.launch {
+                onlineLoadingUrl = item.url
+                onlineError = null
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val raw = OnlineSubtitleApi.downloadText(item.url)
+                        SubtitleParser.parse("${item.fileName}.${item.format}", raw)
+                    }
+                }
+                result.onSuccess { cues ->
+                    if (cues.isEmpty()) {
+                        onlineError = "这条字幕解析出来是空的，换一条试试"
+                    } else {
+                        subtitleCues = cues
+                        subtitleFileName = item.fileName
+                        subtitleOffsetMs = 0L
+                        setEmbeddedSubtitle(player, enabled = false)
+                        embeddedSubtitleOn = false
+                        toast(context, "在线字幕已加载，共 ${cues.size} 条")
+                    }
+                }.onFailure { error -> onlineError = error.message ?: "下载失败" }
+                onlineLoadingUrl = null
             }
         }
     }
@@ -843,6 +914,75 @@ fun PlayerScreen(
                 Text("字幕", style = MaterialTheme.typography.titleMedium)
 
                 Text(
+                    text = "在线字幕库",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = onlineQuery,
+                        onValueChange = { onlineQuery = it },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        placeholder = { Text("片名，例如 流浪地球2", style = MaterialTheme.typography.bodySmall) },
+                        textStyle = MaterialTheme.typography.bodySmall,
+                    )
+                    Button(
+                        onClick = { searchOnlineSubtitles() },
+                        enabled = !onlineSearching && onlineLoadingUrl == null,
+                    ) { Text(if (onlineSearching) "搜索中" else "搜索") }
+                }
+                onlineError?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                if (onlineResults.isNotEmpty()) {
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 210.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        items(onlineResults, key = { it.url }) { item ->
+                            val loading = onlineLoadingUrl == item.url
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = onlineLoadingUrl == null) { loadOnlineSubtitle(item) }
+                                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.fileName,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = listOf(item.language, item.format.uppercase())
+                                            .filter { it.isNotBlank() }
+                                            .joinToString(" · "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (loading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text(
                     text = "外挂字幕（本地 srt / ass / vtt）",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -887,19 +1027,40 @@ fun PlayerScreen(
                         }
                     }
                     Text(
-                        text = "时间轴微调：${formatSubtitleOffset(subtitleOffsetMs)}",
+                        text = "时间轴：${formatSubtitleOffset(subtitleOffsetMs)}",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { subtitleOffsetMs -= SUBTITLE_OFFSET_STEP_MS }) {
-                            Text("提前 0.5s")
+                        SUBTITLE_STEP_OPTIONS.forEach { step ->
+                            FilterChip(
+                                selected = subtitleStepMs == step,
+                                onClick = { subtitleStepMs = step },
+                                label = { Text(formatStepLabel(step)) },
+                            )
                         }
-                        OutlinedButton(onClick = { subtitleOffsetMs += SUBTITLE_OFFSET_STEP_MS }) {
-                            Text("延后 0.5s")
-                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { subtitleOffsetMs -= subtitleStepMs },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) { Text("提前") }
+                        OutlinedButton(
+                            onClick = { subtitleOffsetMs += subtitleStepMs },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) { Text("延后") }
+                        TextButton(
+                            onClick = {
+                                offsetInputText = formatOffsetInput(subtitleOffsetMs)
+                                showOffsetInput = true
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        ) { Text("输入") }
                         if (subtitleOffsetMs != 0L) {
-                            TextButton(onClick = { subtitleOffsetMs = 0L }) { Text("归零") }
+                            TextButton(
+                                onClick = { subtitleOffsetMs = 0L },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            ) { Text("归零") }
                         }
                     }
                 }
@@ -941,6 +1102,43 @@ fun PlayerScreen(
                 }
             }
         }
+    }
+
+    // 时间轴直接输入：偏移几十分钟时，按按钮点几十次不现实
+    if (showOffsetInput) {
+        AlertDialog(
+            onDismissRequest = { showOffsetInput = false },
+            title = { Text("字幕时间轴偏移") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "单位秒：正数把字幕往后推，负数往前拉，可带小数点",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedTextField(
+                        value = offsetInputText,
+                        onValueChange = { offsetInputText = it },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                        placeholder = { Text("例如 25 或 -12.5") },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val seconds = offsetInputText.trim().toFloatOrNull()
+                        if (seconds != null) {
+                            subtitleOffsetMs = (seconds * 1000f).toLong()
+                        }
+                        showOffsetInput = false
+                    },
+                ) { Text("确定") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showOffsetInput = false }) { Text("取消") }
+            },
+        )
     }
 }
 
@@ -1600,8 +1798,11 @@ private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 /** 字幕层刷新间隔：进度状态 500ms 一次太糊，字幕要自己按 100ms 取一次播放位置。 */
 private const val SUBTITLE_TICK_MS = 100L
 
-/** 字幕时间轴每次微调的步长。 */
+/** 字幕时间轴每次微调的步长（最小档）。 */
 private const val SUBTITLE_OFFSET_STEP_MS = 500L
+
+/** 时间轴步长档位：细调用 0.5 秒，整段错位直接 5 秒、30 秒。 */
+private val SUBTITLE_STEP_OPTIONS = listOf(500L, 5_000L, 30_000L)
 
 private val SUBTITLE_SCALE_LABELS = listOf("小", "中", "大")
 
@@ -1620,6 +1821,13 @@ private fun formatSubtitleOffset(offsetMs: Long): String = when {
     offsetMs > 0L -> "+" + "%.1f".format(offsetMs / 1000f) + " 秒"
     else -> "-" + "%.1f".format(-offsetMs / 1000f) + " 秒"
 }
+
+/** 步长标签：0.5 秒 / 5 秒 / 30 秒。 */
+private fun formatStepLabel(stepMs: Long): String =
+    if (stepMs % 1000L == 0L) "${stepMs / 1000L} 秒" else "%.1f 秒".format(stepMs / 1000f)
+
+/** 把当前偏移回填到输入框，省得用户自己算已经调了多少。 */
+private fun formatOffsetInput(offsetMs: Long): String = "%.1f".format(offsetMs / 1000f)
 
 /** 找出当前时间点该显示的字幕，二分查找，几千条素材也不会掉帧。 */
 private fun cueAt(cues: List<SubtitleCue>, positionMs: Long): String? {
