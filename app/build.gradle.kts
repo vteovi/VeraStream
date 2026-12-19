@@ -22,8 +22,8 @@ android {
         applicationId = "com.verastream.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 120
-        versionName = "0.55.0"
+        versionCode = 121
+        versionName = "0.56.0"
     }
 
     // full：完整版（含 TVBox 爬虫源）；lite：Lite 版（只有苹果CMS 采集站），两个 APK 可以同时安装
