@@ -3,6 +3,7 @@ package com.verastream.core.datastore
 import com.verastream.core.model.AccentPalette
 import com.verastream.core.model.DarkMode
 import com.verastream.core.model.PlayerOrientation
+import com.verastream.core.model.SeekSensitivity
 
 /** 应用级设置，默认值即"开箱可用"的配置。 */
 data class AppSettings(
@@ -27,6 +28,8 @@ data class AppSettings(
     val singleHomeSourceId: Long = 0L,
     /** 播放时的屏幕方向策略：默认按画面比例走（竖屏短剧竖着看、横屏片子横着看）。 */
     val playerOrientation: PlayerOrientation = PlayerOrientation.FOLLOW_VIDEO,
+    /** 播放页左右滑动调进度的灵敏度（滑满一屏对应多长时长）。 */
+    val seekSensitivity: SeekSensitivity = SeekSensitivity.STANDARD,
 ) {
     companion object {
         // 与 TVBox 一致的接口 UA：不少采集站按 UA 做客户端白名单，浏览器 UA 会被直接拒绝。

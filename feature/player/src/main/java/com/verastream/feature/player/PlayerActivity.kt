@@ -131,6 +131,7 @@ class PlayerActivity : FragmentActivity() {
                     onEnterPip = ::enterPip,
                     pipSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                         packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE),
+                    seekSpanMs = settings.seekSensitivity.spanMs,
                 )
             }
         }
