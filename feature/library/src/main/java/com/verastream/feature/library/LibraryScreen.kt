@@ -5,14 +5,20 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.CropLandscape
+import androidx.compose.material.icons.filled.CropPortrait
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -31,9 +37,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -46,6 +55,25 @@ import kotlin.math.abs
 
 /** 左右滑动超过屏宽这个比例才切换"收藏 / 历史"，避免误触。 */
 private const val TAB_SWIPE_THRESHOLD_FRACTION = 0.15f
+
+/**
+ * 收藏与历史的展示方式：竖版海报网格、横版海报网格、紧凑列表。
+ * 与单源首页 / 分类页 / 搜索页的切换按钮同一套交互，点按循环。
+ */
+private enum class LibraryView(val label: String) {
+    Poster("竖版海报"),
+    Landscape("横版海报"),
+    List("列表"),
+    ;
+
+    fun next(): LibraryView = entries[(ordinal + 1) % entries.size]
+
+    companion object {
+        /** rememberSaveable 只认可序列化的值，存枚举名。 */
+        fun fromName(name: String?): LibraryView =
+            entries.firstOrNull { it.name == name } ?: Poster
+    }
+}
 
 /** 等待二次确认的移除目标。 */
 private sealed interface PendingRemoval {
@@ -75,6 +103,9 @@ fun LibraryScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var tab by remember { mutableIntStateOf(0) }
+    // 展示方式：竖版海报 / 横版海报 / 列表，切 tab 与转屏都保留
+    var libraryViewName by rememberSaveable { mutableStateOf(LibraryView.Poster.name) }
+    val libraryView = LibraryView.fromName(libraryViewName)
     // 长按后先弹确认框，确认了才真正删除，避免误触丢数据
     var pendingRemoval by remember { mutableStateOf<PendingRemoval?>(null) }
 
@@ -89,6 +120,10 @@ fun LibraryScreen(
                         }
                     },
                     actions = {
+                        LibraryViewButton(
+                            current = libraryView,
+                            onCycle = { libraryViewName = it.next().name },
+                        )
                         if (tab == 1 && state.history.isNotEmpty()) {
                             IconButton(onClick = viewModel::clearHistory) {
                                 Icon(Icons.Filled.Delete, contentDescription = "清空历史")
@@ -139,53 +174,35 @@ fun LibraryScreen(
                 if (state.favorites.isEmpty()) {
                     EmptyState("还没有收藏任何影片")
                 } else {
-                    LazyVerticalGrid(
-                        // 卡片宽度与首页海报接近（约 110dp），宽屏自动增加列数
-                        columns = GridCells.Adaptive(104.dp),
-                        contentPadding = PaddingValues(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        items(state.favorites, key = { "${it.sourceId}-${it.vodId}" }) { favorite ->
-                            FavoriteCell(
-                                favorite = favorite,
-                                onClick = { onOpenDetail(favorite.sourceId, favorite.vodId, favorite.vodName) },
-                                onLongClick = {
-                                    pendingRemoval = PendingRemoval.Favorite(
-                                        sourceId = favorite.sourceId,
-                                        vodId = favorite.vodId,
-                                        name = favorite.vodName,
-                                    )
-                                },
+                    FavoriteCollection(
+                        view = libraryView,
+                        favorites = state.favorites,
+                        onClick = { onOpenDetail(it.sourceId, it.vodId, it.vodName) },
+                        onLongClick = { favorite ->
+                            pendingRemoval = PendingRemoval.Favorite(
+                                sourceId = favorite.sourceId,
+                                vodId = favorite.vodId,
+                                name = favorite.vodName,
                             )
-                        }
-                    }
+                        },
+                    )
                 }
             } else {
                 if (state.history.isEmpty()) {
                     EmptyState("还没有观看记录")
                 } else {
-                    // 与收藏页同一套卡片网格，海报优先，比列表更省纵向空间
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(104.dp),
-                        contentPadding = PaddingValues(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        items(state.history, key = { "${it.sourceId}-${it.vodId}" }) { entry ->
-                            HistoryCell(
-                                entry = entry,
-                                onClick = { onOpenDetail(entry.sourceId, entry.vodId, entry.vodName) },
-                                onLongClick = {
-                                    pendingRemoval = PendingRemoval.History(
-                                        sourceId = entry.sourceId,
-                                        vodId = entry.vodId,
-                                        name = entry.vodName,
-                                    )
-                                },
+                    HistoryCollection(
+                        view = libraryView,
+                        history = state.history,
+                        onClick = { onOpenDetail(it.sourceId, it.vodId, it.vodName) },
+                        onLongClick = { entry ->
+                            pendingRemoval = PendingRemoval.History(
+                                sourceId = entry.sourceId,
+                                vodId = entry.vodId,
+                                name = entry.vodName,
                             )
-                        }
-                    }
+                        },
+                    )
                 }
             }
         }
@@ -237,13 +254,53 @@ fun LibraryScreen(
 @Composable
 private fun FavoriteCell(
     favorite: Favorite,
+    view: LibraryView,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
+    if (view == LibraryView.List) {
+        // 列表模式：封面缩成小横图，标题和来源放到右侧，一屏能看到更多条
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            PosterCard(
+                title = favorite.vodName,
+                posterUrl = favorite.vodPic,
+                width = 108.dp,
+                aspectRatio = 16f / 10f,
+                showTitle = false,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            Column(
+                Modifier
+                    .weight(1f)
+                    .padding(start = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = favorite.vodName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (favorite.sourceName.isNotBlank()) {
+                    Text(
+                        text = favorite.sourceName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        return
+    }
     PosterCard(
         title = favorite.vodName,
         posterUrl = favorite.vodPic,
         subtitle = favorite.sourceName,
+        aspectRatio = if (view == LibraryView.Landscape) 16f / 10f else 2f / 3f,
         modifier = Modifier.fillMaxWidth(),
         onClick = onClick,
         onLongClick = onLongClick,
@@ -254,6 +311,7 @@ private fun FavoriteCell(
 @Composable
 private fun HistoryCell(
     entry: WatchHistoryEntry,
+    view: LibraryView,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -263,17 +321,161 @@ private fun HistoryCell(
     } else {
         "已看 ${formatPlaybackPosition(entry.positionMs)}"
     }
+    val cornerLabel = listOfNotNull(
+        entry.episodeName?.takeIf { it.isNotBlank() },
+        entry.sourceName.takeIf { it.isNotBlank() },
+    ).joinToString(" · ")
+
+    if (view == LibraryView.List) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            PosterCard(
+                title = entry.vodName,
+                posterUrl = entry.vodPic,
+                width = 108.dp,
+                aspectRatio = 16f / 10f,
+                progress = entry.progress,
+                showTitle = false,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            Column(
+                Modifier
+                    .weight(1f)
+                    .padding(start = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = entry.vodName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = progressText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (cornerLabel.isNotBlank()) {
+                    Text(
+                        text = cornerLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        return
+    }
     PosterCard(
         title = entry.vodName,
         posterUrl = entry.vodPic,
         subtitle = progressText,
-        cornerText = listOfNotNull(
-            entry.episodeName?.takeIf { it.isNotBlank() },
-            entry.sourceName.takeIf { it.isNotBlank() },
-        ).joinToString(" · "),
+        cornerText = cornerLabel,
         progress = entry.progress,
+        aspectRatio = if (view == LibraryView.Landscape) 16f / 10f else 2f / 3f,
         modifier = Modifier.fillMaxWidth(),
         onClick = onClick,
         onLongClick = onLongClick,
     )
+}
+
+/** 收藏页内容：按当前视图渲染成网格或列表。 */
+@Composable
+private fun FavoriteCollection(
+    view: LibraryView,
+    favorites: List<Favorite>,
+    onClick: (Favorite) -> Unit,
+    onLongClick: (Favorite) -> Unit,
+) {
+    if (view == LibraryView.List) {
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(favorites, key = { "${it.sourceId}-${it.vodId}" }) { favorite ->
+                FavoriteCell(
+                    favorite = favorite,
+                    view = view,
+                    onClick = { onClick(favorite) },
+                    onLongClick = { onLongClick(favorite) },
+                )
+            }
+        }
+        return
+    }
+    LazyVerticalGrid(
+        // 竖版卡片与首页海报宽度接近（约 104dp），横版更宽，宽屏自动增加列数
+        columns = GridCells.Adaptive(if (view == LibraryView.Landscape) 210.dp else 104.dp),
+        contentPadding = PaddingValues(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        items(favorites, key = { "${it.sourceId}-${it.vodId}" }) { favorite ->
+            FavoriteCell(
+                favorite = favorite,
+                view = view,
+                onClick = { onClick(favorite) },
+                onLongClick = { onLongClick(favorite) },
+            )
+        }
+    }
+}
+
+/** 历史页内容：与收藏页同一套视图，只是卡片多一条进度。 */
+@Composable
+private fun HistoryCollection(
+    view: LibraryView,
+    history: List<WatchHistoryEntry>,
+    onClick: (WatchHistoryEntry) -> Unit,
+    onLongClick: (WatchHistoryEntry) -> Unit,
+) {
+    if (view == LibraryView.List) {
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(history, key = { "${it.sourceId}-${it.vodId}" }) { entry ->
+                HistoryCell(
+                    entry = entry,
+                    view = view,
+                    onClick = { onClick(entry) },
+                    onLongClick = { onLongClick(entry) },
+                )
+            }
+        }
+        return
+    }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(if (view == LibraryView.Landscape) 210.dp else 104.dp),
+        contentPadding = PaddingValues(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        items(history, key = { "${it.sourceId}-${it.vodId}" }) { entry ->
+            HistoryCell(
+                entry = entry,
+                view = view,
+                onClick = { onClick(entry) },
+                onLongClick = { onLongClick(entry) },
+            )
+        }
+    }
+}
+
+/** 视图切换按钮：点按循环（竖版海报 → 横版海报 → 列表），图标跟着当前模式走。 */
+@Composable
+private fun LibraryViewButton(current: LibraryView, onCycle: (LibraryView) -> Unit) {
+    IconButton(onClick = { onCycle(current) }) {
+        Icon(
+            imageVector = when (current) {
+                LibraryView.Poster -> Icons.Filled.CropPortrait
+                LibraryView.Landscape -> Icons.Filled.CropLandscape
+                LibraryView.List -> Icons.AutoMirrored.Filled.ViewList
+            },
+            contentDescription = "当前${current.label}，点按切换下一种显示方式",
+        )
+    }
 }
