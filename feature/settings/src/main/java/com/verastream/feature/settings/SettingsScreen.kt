@@ -9,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -57,6 +59,7 @@ import com.verastream.core.datastore.AppSettings
 import com.verastream.core.model.AccentPalette
 import com.verastream.core.model.DarkMode
 import com.verastream.core.model.PlayerOrientation
+import com.verastream.core.model.SeekSensitivity
 import com.verastream.core.ui.component.PosterSizeSpec
 import com.verastream.core.ui.theme.color
 import java.text.SimpleDateFormat
@@ -342,6 +345,12 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+            item {
+                SeekSensitivitySetting(
+                    value = settings.seekSensitivity,
+                    onSelect = viewModel::setSeekSensitivity,
+                )
             }
             item {
                 Row(
@@ -697,6 +706,39 @@ private fun refererSummary(value: String): String =
     } else {
         REFERER_PRESETS.firstOrNull { it.value == value }?.label ?: value
     }
+
+/** 「播放」区块里的滑动调进度灵敏度：档位越高，滑满一屏跳得越远。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SeekSensitivitySetting(
+    value: SeekSensitivity,
+    onSelect: (SeekSensitivity) -> Unit,
+) {
+    Column {
+        Text(
+            text = "滑动调进度快慢",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            SeekSensitivity.entries.forEach { level ->
+                FilterChip(
+                    selected = value == level,
+                    onClick = { onSelect(level) },
+                    label = { Text(level.label) },
+                )
+            }
+        }
+        Text(
+            text = "播放页左右滑动：${value.hint}",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
 
 @Composable
 private fun PlayerOptionRow(
