@@ -10,6 +10,7 @@ import com.verastream.core.datastore.SettingsRepository
 import com.verastream.core.model.AccentPalette
 import com.verastream.core.model.DarkMode
 import com.verastream.core.model.PlayerOrientation
+import com.verastream.core.model.SeekSensitivity
 import com.verastream.feature.sync.SyncRepository
 import com.verastream.feature.sync.SyncScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -113,6 +114,11 @@ class SettingsViewModel @Inject constructor(
     /** 外部播放时是否先嗅探真实流地址。 */
     fun setExternalSniff(value: Boolean) {
         viewModelScope.launch { settingsRepository.setExternalSniff(value) }
+    }
+
+    /** 播放页左右滑动调进度的灵敏度。 */
+    fun setSeekSensitivity(value: SeekSensitivity) {
+        viewModelScope.launch { settingsRepository.setSeekSensitivity(value) }
     }
 
     fun setMaxSearchSources(value: Int) {

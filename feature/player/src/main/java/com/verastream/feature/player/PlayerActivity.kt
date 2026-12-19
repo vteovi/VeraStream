@@ -133,6 +133,7 @@ class PlayerActivity : FragmentActivity() {
                     onSniffFailed = engine.controller::sniffFailed,
                     pipSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                         packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE),
+                    seekSpanMs = settings.seekSensitivity.spanMs,
                 )
             }
         }

@@ -152,6 +152,8 @@ fun PlayerScreen(
     onSniffFailed: (String) -> Unit,
     /** 系统是否支持画中画，不支持时不显示按钮。 */
     pipSupported: Boolean,
+    /** 左右滑动时滑满一屏宽度对应的快进/快退时长，由设置里的「滑动调进度快慢」决定。 */
+    seekSpanMs: Float = DEFAULT_SEEK_SPAN_MS,
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -256,7 +258,7 @@ fun PlayerScreen(
                                 }
                                 when (mode) {
                                     DRAG_SEEK -> {
-                                        val delta = (dragAmount.x / size.width * SEEK_SPAN_MS).toLong()
+                                        val delta = (dragAmount.x / size.width * seekSpanMs).toLong()
                                         val max = latestState.durationMs.coerceAtLeast(0L)
                                         seekTarget = (seekTarget + delta).coerceIn(0L, max)
                                         seekPreview = seekTarget
@@ -600,7 +602,7 @@ fun PlayerScreen(
                     GestureHelpLine("单击", "显示 / 隐藏控件")
                     GestureHelpLine("双击", "暂停 / 播放")
                     GestureHelpLine("长按", "2 倍速快进，松手恢复")
-                    GestureHelpLine("左右滑动", "调节播放进度")
+                    GestureHelpLine("左右滑动", "调节播放进度（幅度可在设置里调）")
                     GestureHelpLine("左侧上下滑动", "调节亮度")
                     GestureHelpLine("右侧上下滑动", "调节音量")
                 }
@@ -1296,7 +1298,8 @@ private fun VeraProgressBar(
     }
 }
 
-private const val SEEK_SPAN_MS = 90_000f
+/** 滑满一屏的默认快进时长，实际值由设置里的「滑动调进度快慢」覆盖。 */
+private const val DEFAULT_SEEK_SPAN_MS = 90_000f
 
 /** 长按临时倍速的显示文案。 */
 private const val BOOST_SPEED_LABEL = "2.0x"
