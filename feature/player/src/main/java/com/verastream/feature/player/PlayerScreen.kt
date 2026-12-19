@@ -7,7 +7,10 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.view.ContextThemeWrapper
 import android.media.AudioManager
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,10 +19,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,6 +44,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
@@ -47,6 +54,7 @@ import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.LockOpen
@@ -65,12 +73,15 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -89,10 +100,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.mediarouter.app.MediaRouteButton
 import com.google.android.gms.cast.framework.CastButtonFactory
@@ -100,7 +119,10 @@ import com.verastream.core.common.formatPlaybackPosition
 import com.verastream.core.ui.component.toDisplayText
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
@@ -139,6 +161,65 @@ fun PlayerScreen(
     var volumeHud by remember { mutableStateOf<Float?>(null) }
     var playPauseFlash by remember { mutableStateOf<Boolean?>(null) }
 
+    // ---------------------------------------------------------------- 画面比例
+    var showAspectMenu by remember { mutableStateOf(false) }
+    var aspectMode by remember { mutableStateOf(VideoAspectMode.FIT) }
+
+    // ---------------------------------------------------------------- 字幕
+    var showSubtitleSheet by remember { mutableStateOf(false) }
+    /** 外挂字幕（自己解析、自己叠字）；空列表表示没挂。 */
+    var subtitleCues by remember { mutableStateOf<List<SubtitleCue>>(emptyList()) }
+    var subtitleFileName by remember { mutableStateOf<String?>(null) }
+    /** 字幕字号档位：0 小 / 1 中 / 2 大。 */
+    var subtitleScale by remember { mutableIntStateOf(1) }
+    /** 时间轴微调：正值表示字幕整体往后推。 */
+    var subtitleOffsetMs by remember { mutableLongStateOf(0L) }
+    /** 高频刷新的播放位置，专门喂给字幕层（进度状态 500ms 一次，字幕跟不上）。 */
+    var subtitleClockMs by remember { mutableLongStateOf(0L) }
+    /** 片源自带的字幕轨（面板里可挑语言）。 */
+    var textTracks by remember { mutableStateOf<List<TextTrackEntry>>(emptyList()) }
+    /** 内嵌字幕是否开启；挂上外挂字幕时自动关掉，避免两层文字叠在一起。 */
+    var embeddedSubtitleOn by remember { mutableStateOf(true) }
+
+    val scope = rememberCoroutineScope()
+    val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { SubtitleParser.load(context, uri) } }
+            result.onSuccess { cues ->
+                subtitleCues = cues
+                subtitleFileName = uri.lastPathSegment?.substringAfterLast('/') ?: "外挂字幕"
+                subtitleOffsetMs = 0L
+                setEmbeddedSubtitle(player, enabled = false)
+                embeddedSubtitleOn = false
+                toast(context, "字幕已加载，共 ${cues.size} 条")
+            }.onFailure { error ->
+                toast(context, error.message ?: "字幕加载失败")
+            }
+        }
+    }
+
+    // 字幕层要跟着播放走，100ms 刷一次位置；没挂外挂字幕就不用跑
+    LaunchedEffect(player, subtitleCues.isEmpty()) {
+        if (subtitleCues.isEmpty()) return@LaunchedEffect
+        while (true) {
+            subtitleClockMs = player.currentPosition
+            delay(SUBTITLE_TICK_MS)
+        }
+    }
+
+    // 内嵌字幕轨变化时刷新面板里的列表
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onTracksChanged(tracks: Tracks) {
+                textTracks = tracks.toTextTrackEntries()
+            }
+        }
+        player.addListener(listener)
+        textTracks = player.currentTracks.toTextTrackEntries()
+        onDispose { player.removeListener(listener) }
+    }
+
     // 停止操作后自动收起提示
     LaunchedEffect(brightnessHud) {
         if (brightnessHud != null) {
@@ -162,16 +243,36 @@ fun PlayerScreen(
     BackHandler { onBack() }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    useController = false
-                    this.player = player
-                }
-            },
-            update = { view -> view.player = player },
-            modifier = Modifier.fillMaxSize(),
-        )
+        // 画面比例：前三档只改拉伸方式；固定比例（16:9 等）在 Compose 层给视频区框一个尺寸，
+        // 播放器内部再按 ZOOM 填满这个框，所以竖屏下选 16:9 也能看到一条完整的横向画面。
+        val fixedRatio = aspectMode.fixedRatio
+        val playerViewContent: @Composable (Modifier) -> Unit = { modifier ->
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        useController = false
+                        this.player = player
+                    }
+                },
+                update = { view ->
+                    view.player = player
+                    if (view.resizeMode != aspectMode.resizeMode) {
+                        view.resizeMode = aspectMode.resizeMode
+                    }
+                },
+                modifier = modifier,
+            )
+        }
+        if (fixedRatio == null) {
+            playerViewContent(Modifier.fillMaxSize())
+        } else {
+            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                val widthByHeight = maxWidth.value / maxHeight.value <= fixedRatio
+                val videoWidth = if (widthByHeight) maxWidth else maxHeight * fixedRatio
+                val videoHeight = if (widthByHeight) maxWidth / fixedRatio else maxHeight
+                playerViewContent(Modifier.size(videoWidth, videoHeight))
+            }
+        }
 
         if (!state.locked && !state.inPip) {
             Box(
@@ -424,6 +525,39 @@ fun PlayerScreen(
                             modifier = Modifier.size(48.dp),
                         )
                     }
+                    Box {
+                        IconButton(onClick = { showAspectMenu = true }) {
+                            Icon(
+                                imageVector = Icons.Filled.AspectRatio,
+                                contentDescription = "画面比例",
+                                tint = if (aspectMode == VideoAspectMode.FIT) Color.White
+                                else MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showAspectMenu,
+                            onDismissRequest = { showAspectMenu = false },
+                        ) {
+                            VideoAspectMode.entries.forEach { mode ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = mode.label,
+                                            color = if (mode == aspectMode) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                        )
+                                    },
+                                    onClick = {
+                                        aspectMode = mode
+                                        showAspectMenu = false
+                                    },
+                                )
+                            }
+                        }
+                    }
                     IconButton(onClick = { showGestureHelp = true }) {
                         Icon(Icons.Outlined.HelpOutline, contentDescription = "手势说明", tint = Color.White)
                     }
@@ -490,6 +624,22 @@ fun PlayerScreen(
                                 }
                             }
                         }
+                        IconButton(
+                            onClick = { showSubtitleSheet = true },
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Subtitles,
+                                contentDescription = "字幕",
+                                tint = if (subtitleCues.isNotEmpty() ||
+                                    (embeddedSubtitleOn && textTracks.isNotEmpty())
+                                ) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    Color.White
+                                },
+                            )
+                        }
                         IconButton(onClick = onToggleOrientation) {
                             Icon(
                                 imageVector = Icons.Filled.ScreenRotation,
@@ -508,6 +658,24 @@ fun PlayerScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // 外挂字幕：自己叠一层描边白字，跟着播放进度走；控件出现时抬高一点避开进度条
+        if (!state.inPip) {
+            val subtitleText = cueAt(subtitleCues, subtitleClockMs + subtitleOffsetMs)
+            if (subtitleText != null) {
+                Text(
+                    text = subtitleText,
+                    color = Color.White,
+                    fontSize = subtitleFontSize(subtitleScale),
+                    textAlign = TextAlign.Center,
+                    style = TextStyle(shadow = SUBTITLE_SHADOW),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 24.dp)
+                        .padding(bottom = if (state.controlsVisible && !state.locked) 96.dp else 28.dp),
+                )
             }
         }
 
@@ -617,6 +785,119 @@ fun PlayerScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center,
                                 style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 字幕面板：外挂字幕（本地文件 + 字号 + 时间轴微调）与片源自带字幕轨
+    if (showSubtitleSheet) {
+        ModalBottomSheet(onDismissRequest = { showSubtitleSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 28.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("字幕", style = MaterialTheme.typography.titleMedium)
+
+                Text(
+                    text = "外挂字幕（本地 srt / ass / vtt）",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { subtitlePicker.launch(arrayOf("*/*")) }) {
+                        Text(if (subtitleCues.isEmpty()) "选择字幕文件" else "更换字幕文件")
+                    }
+                    if (subtitleCues.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                subtitleCues = emptyList()
+                                subtitleFileName = null
+                                subtitleOffsetMs = 0L
+                                setEmbeddedSubtitle(player, true)
+                                embeddedSubtitleOn = true
+                            },
+                        ) { Text("移除") }
+                    }
+                }
+                subtitleFileName?.let { name ->
+                    Text(
+                        text = "已加载：$name（${subtitleCues.size} 条）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                if (subtitleCues.isNotEmpty()) {
+                    Text(
+                        text = "字幕字号",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SUBTITLE_SCALE_LABELS.forEachIndexed { index, label ->
+                            FilterChip(
+                                selected = subtitleScale == index,
+                                onClick = { subtitleScale = index },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    Text(
+                        text = "时间轴微调：${formatSubtitleOffset(subtitleOffsetMs)}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { subtitleOffsetMs -= SUBTITLE_OFFSET_STEP_MS }) {
+                            Text("提前 0.5s")
+                        }
+                        OutlinedButton(onClick = { subtitleOffsetMs += SUBTITLE_OFFSET_STEP_MS }) {
+                            Text("延后 0.5s")
+                        }
+                        if (subtitleOffsetMs != 0L) {
+                            TextButton(onClick = { subtitleOffsetMs = 0L }) { Text("归零") }
+                        }
+                    }
+                }
+
+                Text(
+                    text = "片源自带字幕",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (textTracks.isEmpty()) {
+                    Text(
+                        text = "这个片源没有内嵌字幕轨，可以用上面的外挂字幕",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            FilterChip(
+                                selected = !embeddedSubtitleOn,
+                                onClick = {
+                                    setEmbeddedSubtitle(player, false)
+                                    embeddedSubtitleOn = false
+                                },
+                                label = { Text("关闭") },
+                            )
+                        }
+                        items(textTracks, key = { it.label + it.group.id }) { track ->
+                            FilterChip(
+                                selected = embeddedSubtitleOn && track.selected,
+                                onClick = {
+                                    runCatching { selectTextTrack(player, track) }
+                                    embeddedSubtitleOn = true
+                                },
+                                label = { Text(track.label) },
                             )
                         }
                     }
@@ -753,6 +1034,96 @@ private const val DRAG_VOLUME = 3
 private const val VOLUME_DRAG_GAIN = 2f
 
 private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+
+/** 字幕层刷新间隔：进度状态 500ms 一次太糊，字幕要自己按 100ms 取一次播放位置。 */
+private const val SUBTITLE_TICK_MS = 100L
+
+/** 字幕时间轴每次微调的步长。 */
+private const val SUBTITLE_OFFSET_STEP_MS = 500L
+
+private val SUBTITLE_SCALE_LABELS = listOf("小", "中", "大")
+
+/** 外挂字幕的字号档位。 */
+private fun subtitleFontSize(scale: Int): TextUnit = when (scale.coerceIn(0, 2)) {
+    0 -> 15.sp
+    1 -> 19.sp
+    else -> 24.sp
+}
+
+/** 字幕用黑描边阴影压住画面：亮场景下纯白字会糊成一片。 */
+private val SUBTITLE_SHADOW = Shadow(color = Color.Black, blurRadius = 8f)
+
+private fun formatSubtitleOffset(offsetMs: Long): String = when {
+    offsetMs == 0L -> "0 秒"
+    offsetMs > 0L -> "+" + "%.1f".format(offsetMs / 1000f) + " 秒"
+    else -> "-" + "%.1f".format(-offsetMs / 1000f) + " 秒"
+}
+
+/** 找出当前时间点该显示的字幕，二分查找，几千条素材也不会掉帧。 */
+private fun cueAt(cues: List<SubtitleCue>, positionMs: Long): String? {
+    if (cues.isEmpty()) return null
+    var low = 0
+    var high = cues.size - 1
+    while (low <= high) {
+        val mid = (low + high) ushr 1
+        val cue = cues[mid]
+        when {
+            cue.endMs < positionMs -> low = mid + 1
+            cue.startMs > positionMs -> high = mid - 1
+            else -> return cue.text
+        }
+    }
+    return null
+}
+
+/**
+ * 画面比例档位。
+ * 前三档改的是拉伸方式（原始比例、裁剪去黑边、拉伸变形），
+ * 后面的固定比例把视频区框成这个宽高比，再用 ZOOM 把画面填进框里。
+ */
+private enum class VideoAspectMode(val label: String, val resizeMode: Int, val fixedRatio: Float?) {
+    FIT("自适应（按片源比例）", AspectRatioFrameLayout.RESIZE_MODE_FIT, null),
+    ZOOM("裁剪铺满（去黑边）", AspectRatioFrameLayout.RESIZE_MODE_ZOOM, null),
+    STRETCH("拉伸铺满（会变形）", AspectRatioFrameLayout.RESIZE_MODE_FILL, null),
+    R16_9("16 : 9", AspectRatioFrameLayout.RESIZE_MODE_ZOOM, 16f / 9f),
+    R4_3("4 : 3", AspectRatioFrameLayout.RESIZE_MODE_ZOOM, 4f / 3f),
+    R21_9("21 : 9", AspectRatioFrameLayout.RESIZE_MODE_ZOOM, 21f / 9f),
+    R1_1("1 : 1", AspectRatioFrameLayout.RESIZE_MODE_ZOOM, 1f),
+    R9_16("9 : 16（竖屏）", AspectRatioFrameLayout.RESIZE_MODE_ZOOM, 9f / 16f),
+}
+
+/** 把当前轨道表里的文本轨整理成面板可用的条目。 */
+private fun Tracks.toTextTrackEntries(): List<TextTrackEntry> =
+    groups.filter { it.type == C.TRACK_TYPE_TEXT }.mapIndexed { index, group ->
+        val format = group.getTrackFormat(0)
+        val label = format.label?.takeIf { it.isNotBlank() }
+            ?: format.language?.takeIf { it.isNotBlank() }
+            ?: "字幕 ${index + 1}"
+        TextTrackEntry(group.mediaTrackGroup, label, group.isSelected)
+    }
+
+/** 开 / 关片源自带字幕：关掉是靠禁用文本轨，不清轨道表。 */
+private fun setEmbeddedSubtitle(player: Player, enabled: Boolean) {
+    runCatching {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !enabled)
+            .build()
+    }
+}
+
+/** 手动指定一条内嵌字幕轨。 */
+private fun selectTextTrack(player: Player, entry: TextTrackEntry) {
+    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+        .setOverrideForType(TrackSelectionOverride(entry.group, 0))
+        .build()
+}
+
+private fun toast(context: Context, message: String) {
+    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+}
 
 private fun Context.findActivity(): Activity? {
     var ctx = this
