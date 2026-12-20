@@ -187,6 +187,8 @@ fun PlayerScreen(
     pipSupported: Boolean,
     /** 左右滑动时滑满一屏宽度对应的快进/快退时长，由设置里的「滑动调进度快慢」决定。 */
     seekSpanMs: Float = DEFAULT_SEEK_SPAN_MS,
+    /** 是否在右上角显示播放信息（已播时间、电量、系统时间），由设置里的「显示播放信息」决定。 */
+    showPlaybackInfo: Boolean = true,
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -810,7 +812,7 @@ fun PlayerScreen(
         }
 
         // 播放信息：控制栏隐藏时右上角显示已播时间 / 总时长、电量、系统时间，画中画不显示
-        if (!state.inPip && !state.controlsVisible) {
+        if (showPlaybackInfo && !state.inPip && !state.controlsVisible) {
             PlaybackInfoOverlay(
                 positionMs = if (seekPreview >= 0L) seekPreview else state.positionMs,
                 durationMs = state.durationMs,
