@@ -30,6 +30,8 @@ data class AppSettings(
     val playerOrientation: PlayerOrientation = PlayerOrientation.FOLLOW_VIDEO,
     /** 播放页左右滑动调进度的灵敏度（滑满一屏对应多长时长）。 */
     val seekSensitivity: SeekSensitivity = SeekSensitivity.STANDARD,
+    /** 播放画面右上角是否显示已播时间、电量与系统时间。 */
+    val showPlaybackInfo: Boolean = true,
 ) {
     companion object {
         // 与 TVBox 一致的接口 UA：不少采集站按 UA 做客户端白名单，浏览器 UA 会被直接拒绝。
