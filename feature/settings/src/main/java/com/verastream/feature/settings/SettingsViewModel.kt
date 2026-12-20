@@ -121,6 +121,11 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { settingsRepository.setSeekSensitivity(value) }
     }
 
+    /** 播放画面右上角是否显示播放信息。 */
+    fun setShowPlaybackInfo(value: Boolean) {
+        viewModelScope.launch { settingsRepository.setShowPlaybackInfo(value) }
+    }
+
     fun setMaxSearchSources(value: Int) {
         viewModelScope.launch { settingsRepository.setMaxSearchSources(value) }
     }
