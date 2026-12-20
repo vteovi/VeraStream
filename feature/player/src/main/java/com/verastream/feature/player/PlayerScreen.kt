@@ -3,8 +3,12 @@
 package com.verastream.feature.player
 
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.view.ContextThemeWrapper
 import android.media.AudioManager
 import android.widget.Toast
@@ -61,6 +65,7 @@ import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -90,6 +95,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -111,6 +117,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -123,6 +130,9 @@ import com.google.android.gms.cast.framework.CastButtonFactory
 import com.verastream.core.common.formatPlaybackPosition
 import com.verastream.core.ui.component.toDisplayText
 import kotlin.math.abs
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -774,6 +784,17 @@ fun PlayerScreen(
             }
         }
 
+        // 播放信息：控制栏隐藏时右上角显示已播时间 / 总时长、电量、系统时间，画中画不显示
+        if (!state.inPip && !state.controlsVisible) {
+            PlaybackInfoOverlay(
+                positionMs = if (seekPreview >= 0L) seekPreview else state.positionMs,
+                durationMs = state.durationMs,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 6.dp, end = 10.dp),
+            )
+        }
+
         // 外挂字幕：自己叠一层描边白字，跟着播放进度走；控件出现时抬高一点避开进度条
         if (!state.inPip) {
             val subtitleText = cueAt(subtitleCues, subtitleClockMs + subtitleOffsetMs)
@@ -1352,6 +1373,122 @@ private fun formatSubtitleOffset(offsetMs: Long): String = when {
     offsetMs == 0L -> "0 秒"
     offsetMs > 0L -> "+" + "%.1f".format(offsetMs / 1000f) + " 秒"
     else -> "-" + "%.1f".format(-offsetMs / 1000f) + " 秒"
+}
+
+/**
+ * 播放信息叠加层：控制栏隐藏时在右上角显示「已播 / 总时长 · 电量 · 系统时间」。
+ * 电量走系统广播即时刷新（插拔电源立刻跟上），另有 30 秒兜底轮询；
+ * 时钟 10 秒对一次，够准又不费电。
+ */
+@Composable
+private fun PlaybackInfoOverlay(
+    positionMs: Long,
+    durationMs: Long,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    var clock by remember { mutableStateOf("") }
+    var battery by remember { mutableIntStateOf(-1) }
+    var charging by remember { mutableStateOf(false) }
+
+    // 插拔电源由系统广播即时通知，收到后立刻重读电量与充电状态
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let {
+                    battery = batteryPercent(it)
+                    charging = isCharging(it)
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+
+    // 兜底轮询：个别机型不派发电源广播，每 30 秒对一次
+    LaunchedEffect(Unit) {
+        val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+        while (true) {
+            context.registerReceiver(null, filter)?.let {
+                battery = batteryPercent(it)
+                charging = isCharging(it)
+            }
+            delay(30_000L)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val format = SimpleDateFormat("HH:mm", Locale.getDefault())
+        while (true) {
+            clock = format.format(Date())
+            delay(10_000L)
+        }
+    }
+
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0x66000000))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = formatPlaybackPosition(positionMs.coerceAtLeast(0L)),
+            color = Color.White,
+            style = MaterialTheme.typography.labelMedium,
+        )
+        if (durationMs > 0L) {
+            Text(
+                text = "/ ${formatPlaybackPosition(durationMs)}",
+                color = Color.White.copy(alpha = 0.75f),
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+        if (battery >= 0) {
+            // 充电中才显示闪电图标
+            if (charging) {
+                Icon(
+                    imageVector = Icons.Rounded.BatteryChargingFull,
+                    contentDescription = "充电中",
+                    tint = Color(0xFF7ED37E),
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            Text(
+                text = "$battery%",
+                color = Color.White,
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+        if (clock.isNotEmpty()) {
+            Text(
+                text = clock,
+                color = Color.White.copy(alpha = 0.85f),
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+    }
+}
+
+/** 从电量广播里读剩余百分比，读不到返回 -1。 */
+private fun batteryPercent(intent: Intent): Int {
+    val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+    val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+    return if (level >= 0 && scale > 0) level * 100 / scale else -1
+}
+
+/** 是否在充电：插上电源就算，个别设备再看充电状态字段。 */
+private fun isCharging(intent: Intent): Boolean {
+    val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+    if (plugged != 0) return true
+    val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
+    return status == BatteryManager.BATTERY_STATUS_CHARGING ||
+        status == BatteryManager.BATTERY_STATUS_FULL
 }
 
 /** 步长标签：0.5 秒 / 5 秒 / 30 秒。 */
