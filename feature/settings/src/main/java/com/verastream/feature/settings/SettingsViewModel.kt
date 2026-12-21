@@ -126,6 +126,11 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { settingsRepository.setShowPlaybackInfo(value) }
     }
 
+    /** 播放时控制栏是否自动隐藏。 */
+    fun setAutoHideControls(value: Boolean) {
+        viewModelScope.launch { settingsRepository.setAutoHideControls(value) }
+    }
+
     fun setMaxSearchSources(value: Int) {
         viewModelScope.launch { settingsRepository.setMaxSearchSources(value) }
     }
