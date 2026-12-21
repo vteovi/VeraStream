@@ -104,6 +104,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -164,6 +165,8 @@ fun PlayerScreen(
     seekSpanMs: Float = DEFAULT_SEEK_SPAN_MS,
     /** 是否在右上角显示播放信息（已播时间、电量、系统时间），由设置里的「显示播放信息」决定。 */
     showPlaybackInfo: Boolean = true,
+    /** 播放时是否自动隐藏控制栏，由设置里的「控制栏自动隐藏」决定。 */
+    autoHideControls: Boolean = true,
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -346,9 +349,59 @@ fun PlayerScreen(
         }
     }
 
+    // ------------------------------------------------------------ 控制栏自动隐藏
+    // 记下最后一次触屏时间：任何触摸（点按钮、拖进度条、划手势）都会刷新它
+    var lastInteractionMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(
+        autoHideControls,
+        state.controlsVisible,
+        state.playing,
+        state.locked,
+        state.inPip,
+        showEpisodes,
+        showSpeedMenu,
+        showGestureHelp,
+        showAspectMenu,
+        showCustomAspectDialog,
+        showSubtitleSheet,
+        showOffsetInput,
+        seekPreview,
+    ) {
+        if (!autoHideControls) return@LaunchedEffect
+        if (!state.controlsVisible || !state.playing) return@LaunchedEffect
+        if (state.locked || state.inPip) return@LaunchedEffect
+        // 面板/弹窗开着、正在拖进度条时不收，免得操作到一半控件跑掉
+        if (showEpisodes || showSpeedMenu || showGestureHelp || showAspectMenu ||
+            showCustomAspectDialog || showSubtitleSheet || showOffsetInput || seekPreview >= 0L
+        ) {
+            return@LaunchedEffect
+        }
+        while (true) {
+            delay(CONTROLS_HIDE_TICK_MS)
+            if (System.currentTimeMillis() - lastInteractionMs >= CONTROLS_HIDE_DELAY_MS) {
+                onControlsChanged(false)
+                break
+            }
+        }
+    }
+
     BackHandler { onBack() }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            // 只观察不消费：任何触摸都把自动隐藏的计时重新拨回去
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(PointerEventPass.Initial)
+                        lastInteractionMs = System.currentTimeMillis()
+                    }
+                }
+            },
+    ) {
         // 画面比例：前三档只改拉伸方式；固定比例（16:9 等）在 Compose 层给视频区框一个尺寸，
         // 播放器内部再按 ZOOM 填满这个框，所以竖屏下选 16:9 也能看到一条完整的横向画面。
         // 自定义档取用户填的比值，没填过就退回自适应。
@@ -1339,6 +1392,12 @@ private const val HUD_LINGER_MS = 700L
 
 /** 双击播放/暂停图标停留时长。 */
 private const val FLASH_LINGER_MS = 500L
+
+/** 控制栏（进度条/播放按钮/标题栏）多久没操作就自动收起。 */
+private const val CONTROLS_HIDE_DELAY_MS = 4_000L
+
+/** 自动隐藏的检查间隔，越小越跟手，越大越省电。 */
+private const val CONTROLS_HIDE_TICK_MS = 250L
 
 private const val DRAG_NONE = 0
 private const val DRAG_SEEK = 1

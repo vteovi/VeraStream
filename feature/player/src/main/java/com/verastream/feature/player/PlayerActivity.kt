@@ -133,6 +133,7 @@ class PlayerActivity : FragmentActivity() {
                         packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE),
                     seekSpanMs = settings.seekSensitivity.spanMs,
                     showPlaybackInfo = settings.showPlaybackInfo,
+                    autoHideControls = settings.autoHideControls,
                 )
             }
         }
